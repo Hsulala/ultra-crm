@@ -27,11 +27,20 @@ const lineError = (what, r) => bad(`LINE ${what}失敗（${r.status}）：${r.te
 const decodeBase64 = (b64) => Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
 
 // ---------- 讀取 ----------
-const identityOf = (config, key) => {
-  const found = config.identities.find((i) => i.key === key);
+// 身分清單存在資料庫（richmenu_identities）；專案設定裡的內建身分第一次用到時自動寫入，已存在的（含老闆改過的名稱）不覆蓋
+async function identityRows(db, config) {
+  await db.batch(config.identities.map((i, n) => db.prep(
+    'INSERT OR IGNORE INTO richmenu_identities (key, label, hint, sort_order, is_default, is_system) VALUES (?, ?, ?, ?, ?, 1)',
+    [i.key, i.label, i.hint ?? '', n, i.isDefault ? 1 : 0],
+  )));
+  return db.all('SELECT * FROM richmenu_identities ORDER BY sort_order, created_at, key');
+}
+
+async function identityOf(db, config, key) {
+  const found = (await identityRows(db, config)).find((i) => i.key === key);
   if (!found) throw bad('沒有這個身分', 404);
   return found;
-};
+}
 
 const rowOut = (row) => row && ({
   id: row.id, identity: row.identity, status: row.status, name: row.name, chatBarText: row.chat_bar_text, layout: row.layout,
@@ -46,13 +55,14 @@ async function rowsFor(db, identity) {
 
 /** 總覽：每個身分的目前狀態 */
 export async function overview(db, config) {
+  const idents = await identityRows(db, config);
   const all = await db.all(`SELECT id, identity, status, name, layout, substr(image_data, 1, 1) AS image_data, published_at, updated_at FROM richmenu_menus ORDER BY id DESC`);
-  return config.identities.map((ident) => {
+  return idents.map((ident) => {
     const mine = all.filter((r) => r.identity === ident.key);
     const live = mine.find((r) => r.status === 'live');
     const draft = mine.find((r) => r.status === 'draft');
     return {
-      key: ident.key, label: ident.label, hint: ident.hint ?? '', isDefault: Boolean(ident.isDefault),
+      key: ident.key, label: ident.label, hint: ident.hint ?? '', isDefault: Boolean(ident.is_default), isSystem: Boolean(ident.is_system),
       live: rowOut(live), draft: rowOut(draft), archived: mine.filter((r) => r.status === 'archived').length,
     };
   });
@@ -60,7 +70,7 @@ export async function overview(db, config) {
 
 /** 編輯畫面要的內容：有草稿用草稿，沒有就拿已發布的，再沒有就用專案的預設內容 */
 export async function getEditable(db, config, identity) {
-  const ident = identityOf(config, identity);
+  const ident = await identityOf(db, config, identity);
   const rows = await rowsFor(db, identity);
   const draft = rows.find((r) => r.status === 'draft');
   const live = rows.find((r) => r.status === 'live');
@@ -90,7 +100,7 @@ export async function liveMenuId(db, identity) {
 
 // ---------- 儲存草稿 ----------
 export async function saveDraft(db, config, identity, body) {
-  const ident = identityOf(config, identity);
+  const ident = await identityOf(db, config, identity);
   const cells = layoutAreas(body?.layout);
   if (!cells) throw bad('版型不存在');
   const areas = Array.from({ length: cells.length }, (_, i) => normalizeArea(body.areas?.[i]));
@@ -132,7 +142,7 @@ export async function discardDraft(db, identity) {
 
 // ---------- 發布 ----------
 export async function publish(db, env, config, identity, who, { consumeArchivedId } = {}) {
-  const ident = identityOf(config, identity);
+  const ident = await identityOf(db, config, identity);
   const draft = await db.first("SELECT * FROM richmenu_menus WHERE identity = ? AND status = 'draft'", identity);
   if (!draft) throw bad('沒有草稿可以發布，請先儲存草稿');
   if (!draft.image_data) throw bad('還沒有上傳圖片');
@@ -158,11 +168,11 @@ export async function publish(db, env, config, identity, who, { consumeArchivedI
     if (!upload.ok) throw lineError('上傳圖片', upload);
 
     // 2) 套用：預設選單用「設為預設」，其他身分把該身分的人批次換成新選單
-    if (ident.isDefault) {
+    if (ident.is_default) {
       const r = await line(env, 'POST', `/user/all/richmenu/${encodeURIComponent(menuId)}`);
       if (!r.ok) throw lineError('設為預設選單', r);
     } else {
-      const users = (await config.usersFor(db, identity)).map((u) => u.line_user_id).filter(Boolean);
+      const users = await usersForIdentity(db, config, identity);
       for (let i = 0; i < users.length; i += 500) {
         const r = await line(env, 'POST', '/richmenu/bulk/link', { json: { richMenuId: menuId, userIds: users.slice(i, i + 500) } });
         if (!r.ok) {
@@ -187,7 +197,7 @@ export async function publish(db, env, config, identity, who, { consumeArchivedI
 
 /** 還原上一版：把最近的舊版當成草稿，再發布一次 */
 export async function restorePrevious(db, env, config, identity, who) {
-  identityOf(config, identity);
+  await identityOf(db, config, identity);
   const prev = await db.first("SELECT * FROM richmenu_menus WHERE identity = ? AND status = 'archived' ORDER BY id DESC LIMIT 1", identity);
   if (!prev) throw bad('沒有可以還原的舊版');
   await db.batch([
@@ -195,4 +205,114 @@ export async function restorePrevious(db, env, config, identity, who) {
     db.prep('INSERT INTO richmenu_menus (identity, status, name, chat_bar_text, layout, areas, image_data, image_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [identity, 'draft', prev.name, prev.chat_bar_text, prev.layout, prev.areas, prev.image_data, prev.image_type]),
   ]);
   return publish(db, env, config, identity, who, { consumeArchivedId: prev.id });
+}
+
+// ---------- 身分管理（老闆可以自己新增、改名、刪除） ----------
+export async function listIdentities(db, config) {
+  return (await identityRows(db, config)).map((i) => ({ key: i.key, label: i.label, hint: i.hint, isDefault: Boolean(i.is_default), isSystem: Boolean(i.is_system) }));
+}
+
+function cleanLabel(label, hint) {
+  const l = clean(label); const h = clean(hint);
+  if (!l) throw bad('身分名稱不能空白');
+  if (l.length > 20) throw bad('身分名稱最多 20 字');
+  if (h.length > 60) throw bad('說明最多 60 字');
+  return [l, h];
+}
+
+export async function createIdentity(db, config, { label, hint }) {
+  const rows = await identityRows(db, config);
+  const [l, h] = cleanLabel(label, hint);
+  if (rows.some((r) => r.label === l)) throw bad('已經有同名的身分');
+  const key = `c${crypto.randomUUID().replace(/-/g, '').slice(0, 8)}`;
+  const order = Math.max(0, ...rows.map((r) => r.sort_order)) + 1;
+  await db.run('INSERT INTO richmenu_identities (key, label, hint, sort_order, is_default, is_system) VALUES (?, ?, ?, ?, 0, 0)', key, l, h, order);
+  return listIdentities(db, config);
+}
+
+export async function updateIdentity(db, config, key, { label, hint }) {
+  const rows = await identityRows(db, config);
+  if (!rows.some((r) => r.key === key)) throw bad('沒有這個身分', 404);
+  const [l, h] = cleanLabel(label, hint);
+  if (rows.some((r) => r.label === l && r.key !== key)) throw bad('已經有同名的身分');
+  await db.run(`UPDATE richmenu_identities SET label = ?, hint = ?, updated_at = ${NOW_SQL} WHERE key = ?`, l, h, key);
+  return listIdentities(db, config);
+}
+
+/** 只能刪自己新增的身分；還有人被指定成這個身分時要先改掉 */
+export async function deleteIdentity(db, env, config, key) {
+  const row = (await identityRows(db, config)).find((r) => r.key === key);
+  if (!row) throw bad('沒有這個身分', 404);
+  if (row.is_system) throw bad('內建身分不能刪除（可以改名）');
+  const n = await db.value('SELECT count(*) FROM richmenu_overrides WHERE identity = ?', key);
+  if (n > 0) throw bad(`還有 ${n} 個人被指定成這個身分，請先把他們改成別的身分`);
+  const live = await db.first("SELECT line_menu_id FROM richmenu_menus WHERE identity = ? AND status = 'live'", key);
+  if (live?.line_menu_id && env.LINE_CHANNEL_ACCESS_TOKEN) await line(env, 'DELETE', `/richmenu/${encodeURIComponent(live.line_menu_id)}`).catch(() => {});
+  await db.batch([db.prep('DELETE FROM richmenu_menus WHERE identity = ?', [key]), db.prep('DELETE FROM richmenu_identities WHERE key = ?', [key])]);
+  return listIdentities(db, config);
+}
+
+// ---------- 每個人是哪個身分 ----------
+/** 這個人實際的身分：老闆手動指定的優先，沒有就用系統自動判斷的 */
+export async function resolveIdentity(db, lineUserId, ruleKey) {
+  const o = lineUserId ? await db.first('SELECT identity FROM richmenu_overrides WHERE line_user_id = ?', lineUserId) : null;
+  return o?.identity ?? ruleKey;
+}
+
+/** 綁定時要給這個人的選單：有手動指定的身分用它，沒有就用自動判斷的；沒發布過就回 id: null */
+export async function menuIdForPerson(db, lineUserId, ruleKey) {
+  const o = lineUserId ? await db.first('SELECT identity FROM richmenu_overrides WHERE line_user_id = ?', lineUserId) : null;
+  const key = o?.identity ?? ruleKey;
+  const row = await db.first('SELECT is_default FROM richmenu_identities WHERE key = ?', key);
+  if (row?.is_default) return { id: null, overridden: Boolean(o) };
+  return { id: await liveMenuId(db, key), overridden: Boolean(o) };
+}
+
+export async function clearOverride(db, lineUserId) {
+  if (lineUserId) await db.run('DELETE FROM richmenu_overrides WHERE line_user_id = ?', lineUserId);
+}
+
+/** 發布某個身分時，要換成新選單的人：自動判斷屬於這個身分且沒被手動改走的，加上手動指定成這個身分的 */
+export async function usersForIdentity(db, config, identity) {
+  const row = (await identityRows(db, config)).find((r) => r.key === identity);
+  if (!row || row.is_default) return [];
+  const overrides = await db.all('SELECT line_user_id, identity FROM richmenu_overrides');
+  const moved = new Set(overrides.map((o) => o.line_user_id));
+  const byRule = row.is_system ? await config.usersFor(db, identity) : [];
+  const ids = new Set(byRule.map((u) => u.line_user_id).filter((id) => id && !moved.has(id)));
+  for (const o of overrides) if (o.identity === identity) ids.add(o.line_user_id);
+  return [...ids];
+}
+
+/** 後台「指定個人身分」用的搜尋：只列已經綁定 LINE 的人 */
+export async function searchPeople(db, config, q) {
+  const people = await config.people(db, clean(q));
+  const overrides = new Map((await db.all('SELECT line_user_id, identity FROM richmenu_overrides')).map((o) => [o.line_user_id, o.identity]));
+  return people.map((p) => ({ lineUserId: p.lineUserId, name: p.name, note: p.note ?? '', ruleIdentity: p.ruleIdentity ?? null, overrideIdentity: overrides.get(p.lineUserId) ?? null }));
+}
+
+/** 手動指定某個人的身分（identity 為 null＝改回自動判斷），並馬上把他的選單換過去 */
+export async function setOverride(db, env, config, lineUserId, identity, who) {
+  const rows = await identityRows(db, config);
+  const target = identity ? rows.find((r) => r.key === identity) : null;
+  if (identity && !target) throw bad('沒有這個身分', 404);
+  const rule = await config.ruleIdentityOf(db, lineUserId);
+  if (rule === undefined) throw bad('找不到這個人（要先綁定 LINE）', 404);
+  const effective = target?.key ?? rule ?? rows.find((r) => r.is_default)?.key ?? null;
+  const effectiveRow = rows.find((r) => r.key === effective);
+
+  // 先換 LINE 上的選單，成功了才寫入資料庫（LINE 失敗就什麼都不變）
+  if (env.LINE_CHANNEL_ACCESS_TOKEN) {
+    const menuId = effectiveRow && !effectiveRow.is_default ? await liveMenuId(db, effective) : null;
+    const r = menuId
+      ? await line(env, 'POST', `/user/${encodeURIComponent(lineUserId)}/richmenu/${encodeURIComponent(menuId)}`)
+      : await line(env, 'DELETE', `/user/${encodeURIComponent(lineUserId)}/richmenu`);
+    if (!r.ok && r.status !== 404) throw lineError('更換這個人的選單', r);
+  }
+  if (target && target.key !== rule) {
+    await db.run(`INSERT INTO richmenu_overrides (line_user_id, identity, updated_by) VALUES (?, ?, ?) ON CONFLICT (line_user_id) DO UPDATE SET identity = excluded.identity, updated_by = excluded.updated_by, updated_at = ${NOW_SQL}`, lineUserId, target.key, who);
+  } else {
+    await clearOverride(db, lineUserId);
+  }
+  return { effective };
 }

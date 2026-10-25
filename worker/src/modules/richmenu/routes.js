@@ -5,7 +5,10 @@ import { featureOn } from '../../lib/features.js';
 import { HttpError, readJson } from '../../lib/http.js';
 import { render } from '../../render.js';
 import { layoutsForClient } from './layouts.js';
-import { discardDraft, getEditable, imageOf, overview, publish, restorePrevious, saveDraft } from './service.js';
+import {
+  createIdentity, deleteIdentity, discardDraft, getEditable, imageOf, listIdentities, overview, publish, restorePrevious, saveDraft,
+  searchPeople, setOverride, updateIdentity,
+} from './service.js';
 
 export function richMenuRoutes(config) {
   const app = new Hono();
@@ -20,7 +23,7 @@ export function richMenuRoutes(config) {
     const menus = await overview(c.get('db'), config);
     return render(c, 'admin/richmenu.html', {
       current_user: user, active: 'richmenu', menus,
-      client: { layouts: layoutsForClient(), presets: config.presets.map(({ key, label }) => ({ key, label })) },
+      client: { layouts: layoutsForClient(), presets: config.presets.map(({ key, label }) => ({ key, label })), identities: await listIdentities(c.get('db'), config) },
     });
   });
 
@@ -28,6 +31,32 @@ export function richMenuRoutes(config) {
     await requireRole(c, 'manager');
     const { bytes, type } = await imageOf(c.get('db'), Number(c.req.param('id')));
     return new Response(bytes, { headers: { 'content-type': type, 'cache-control': 'private, max-age=3600' } });
+  });
+
+  // ---- 身分管理：新增、改名、刪除（要放在 /api/:identity 前面）----
+  app.post('/identities', async (c) => {
+    await requireRole(c, 'manager');
+    return c.json(await createIdentity(c.get('db'), config, (await readJson(c)) ?? {}));
+  });
+  app.post('/identities/:key', async (c) => {
+    await requireRole(c, 'manager');
+    return c.json(await updateIdentity(c.get('db'), config, c.req.param('key'), (await readJson(c)) ?? {}));
+  });
+  app.post('/identities/:key/delete', async (c) => {
+    await requireRole(c, 'manager');
+    return c.json(await deleteIdentity(c.get('db'), c.env, config, c.req.param('key')));
+  });
+
+  // ---- 指定個人的身分 ----
+  app.get('/people', async (c) => {
+    await requireRole(c, 'manager');
+    return c.json(await searchPeople(c.get('db'), config, c.req.query('q') ?? ''));
+  });
+  app.post('/people/override', async (c) => {
+    const user = await requireRole(c, 'manager');
+    const body = (await readJson(c)) ?? {};
+    if (typeof body.lineUserId !== 'string' || !body.lineUserId) throw new HttpError(400, '缺少對象');
+    return c.json(await setOverride(c.get('db'), c.env, config, body.lineUserId, body.identity || null, user.username));
   });
 
   app.get('/api/:identity', async (c) => {

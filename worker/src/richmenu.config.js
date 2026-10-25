@@ -48,4 +48,23 @@ export const richMenuConfig = {
     if (identity === 'venue_coach') return db.all('SELECT line_user_id FROM venue_rental_coaches WHERE line_user_id IS NOT NULL AND is_active = 1');
     return db.all(`SELECT m.line_user_id FROM members m WHERE m.line_user_id IS NOT NULL AND m.is_active = 1 AND (${MEMBER_KIND_SQL}) = ?`, identity);
   },
+
+  // 後台「指定個人身分」：搜尋已綁定 LINE 的人（姓名、會員編號），並回報他目前「自動判斷」的身分
+  async people(db, q) {
+    const like = `%${q}%`;
+    const members = await db.all(`SELECT m.name, m.member_no, m.line_user_id, (${MEMBER_KIND_SQL}) AS kind FROM members m WHERE m.line_user_id IS NOT NULL AND m.is_active = 1 AND (m.name LIKE ? OR m.member_no LIKE ?) ORDER BY m.name LIMIT 30`, like, like);
+    const venue = await db.all('SELECT name, line_user_id FROM venue_rental_coaches WHERE line_user_id IS NOT NULL AND is_active = 1 AND name LIKE ? ORDER BY name LIMIT 30', like);
+    return [
+      ...members.map((m) => ({ lineUserId: m.line_user_id, name: m.name, note: m.member_no, ruleIdentity: m.kind === 'venue_student' ? null : m.kind })),
+      ...venue.map((v) => ({ lineUserId: v.line_user_id, name: v.name, note: '場租教練', ruleIdentity: 'venue_coach' })),
+    ];
+  },
+
+  // 這個 LINE 帳號「自動判斷」的身分；找不到這個人回 undefined
+  async ruleIdentityOf(db, lineUserId) {
+    const m = await db.first(`SELECT (${MEMBER_KIND_SQL}) AS kind FROM members m WHERE m.line_user_id = ? AND m.is_active = 1`, lineUserId);
+    if (m) return m.kind === 'venue_student' ? null : m.kind;
+    const v = await db.first('SELECT id FROM venue_rental_coaches WHERE line_user_id = ? AND is_active = 1', lineUserId);
+    return v ? 'venue_coach' : undefined;
+  },
 };

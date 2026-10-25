@@ -4,7 +4,7 @@ import { hashPassword } from '../lib/auth.js';
 import { isoUtc, monthBounds, nowMs, nowUtc, parseInstant } from '../lib/time.js';
 import { linkRichMenu, unlinkRichMenu } from '../lib/line.js';
 import { featureOn } from '../lib/features.js';
-import { liveMenuId } from '../modules/richmenu/service.js';
+import { clearOverride, menuIdForPerson } from '../modules/richmenu/service.js';
 
 const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%f000Z','now')";
 export const ADMIN_ROLE_LABELS = { super_admin: '超級管理者', manager: '店長', front_desk: '櫃檯', coach: '教練' };
@@ -72,26 +72,34 @@ export async function redeemBindingCode(db, env, { code, lineUserId }) {
   const target = results[1].results[0];
   // 學員 → 學員版；會員（只買會籍）→ 會籍學員版；教練 → 教練版；場租教練 → 場租教練版
   const menuRole = binding.member_id != null ? await memberKind(db, target.id) : 'venue_coach';
-  const menu = await richMenuIdForRole(db, env, menuRole);
+  const menu = await richMenuIdForRole(db, env, menuRole, lineUserId);
   if (menu) await linkRichMenu(env, lineUserId, menu);
   return { target, role: binding.member_id != null ? target.role : null };
 }
 
-// 角色 → 圖文選單：有開「圖文選單管理」就用後台發布中的那張；沒開、或這個身分還沒發布過，退回環境變數（原本的做法）
-async function richMenuIdForRole(db, env, role) {
+// 角色 → 圖文選單：有開「圖文選單管理」就用後台發布中的那張（老闆手動指定的身分優先）；
+// 沒開、或這個身分還沒發布過，退回環境變數（原本的做法）
+async function richMenuIdForRole(db, env, role, lineUserId) {
   if (featureOn(env, 'richmenu')) {
-    const id = await liveMenuId(db, String(role) === 'null' ? 'default' : String(role));
-    if (id) return id;
+    const found = await menuIdForPerson(db, lineUserId, String(role) === 'null' ? 'default' : String(role));
+    if (found.id) return found.id;
+    if (found.overridden) return null;
   }
   const key = { null: 'LINE_RICH_MENU_ID_DEFAULT', student: 'LINE_RICH_MENU_ID_MEMBER', membership: 'LINE_RICH_MENU_ID_MEMBERSHIP', coach: 'LINE_RICH_MENU_ID_COACH', venue_coach: 'LINE_RICH_MENU_ID_VENUE_COACH' }[String(role)];
   return key ? env[key] || null : null;
+}
+
+/** 解除綁定時：手動指定的身分一併清掉（避免同一個 LINE 帳號日後綁成別的身分時被舊設定影響），再把選單退回預設 */
+export async function releaseMenu(db, env, lineUserId) {
+  if (featureOn(env, 'richmenu')) await clearOverride(db, lineUserId);
+  await unlinkRichMenu(env, lineUserId);
 }
 
 export async function unbindMember(db, env, memberId) {
   const member = await db.first('SELECT * FROM members WHERE id = ?', memberId);
   if (!member || !member.line_user_id) return;
   await db.run(`UPDATE members SET line_user_id = NULL, role = NULL, updated_at = ${NOW_SQL} WHERE id = ?`, memberId);
-  await unlinkRichMenu(env, member.line_user_id);
+  await releaseMenu(db, env, member.line_user_id);
 }
 
 export async function expireStaleCodes(db) {
@@ -204,7 +212,7 @@ export async function unbindExpiredMemberships(db, env, today) {
       AND (${MEMBER_KIND_SQL}) = 'membership'`, today);
   for (const m of rows) {
     await db.run(`UPDATE members SET line_user_id = NULL, updated_at = ${NOW_SQL} WHERE id = ? AND line_user_id = ?`, m.id, m.line_user_id);
-    await unlinkRichMenu(env, m.line_user_id);
+    await releaseMenu(db, env, m.line_user_id);
   }
   if (rows.length) console.log(`會籍到期自動解除綁定 ${rows.length} 位：${rows.map((m) => m.name).join('、')}`);
   return rows.length;

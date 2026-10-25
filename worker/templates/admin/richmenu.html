@@ -43,11 +43,18 @@
 </p>
 
 <div class="panel">
-    <h2>各身分的選單</h2>
+    <div class="panel-head"><h2>各身分的選單</h2></div>
+    <div id="rm-pagemsg" class="rm-msg"></div>
+    <div class="form-row">
+        <div><label>新增身分（例如：VIP 客戶）</label><input type="text" id="ni-label" maxlength="20" placeholder="身分名稱"></div>
+        <div><label>說明（選填，只給後台辨識）</label><input type="text" id="ni-hint" maxlength="60"></div>
+        <div style="display:flex; align-items:flex-end; flex: none; min-width: 0;"><button class="primary" onclick="addIdentity()">新增身分</button></div>
+    </div>
+    <p class="rm-note" style="margin: -4px 0 16px;">新增的身分不會自動分到人，要到下面「指定個人的身分」把人放進去；內建的身分會依系統資料自動判斷，只能改名稱。</p>
     <div class="rm-cards">
         {% for m in menus %}
         <div class="rm-card">
-            <h3>{{ m.label }}</h3>
+            <h3>{{ m.label }}{% if not m.isSystem %} <span class="badge badge-free">自訂</span>{% endif %}</h3>
             <div class="hint">{{ m.hint }}</div>
             {% if m.live and m.live.imageUrl %}
             <div class="rm-thumb" style="background-image: url('{{ m.live.imageUrl }}')"></div>
@@ -58,10 +65,24 @@
                 {% if m.live %}<span class="badge badge-active">已發布 {{ m.live.publishedAt.slice(0, 10) }}</span>{% else %}<span class="badge">尚未發布</span>{% endif %}
                 {% if m.draft %}<span class="badge badge-coach">有未發布的草稿</span>{% endif %}
             </div>
-            <button class="primary" onclick="openEditor('{{ m.key }}')">編輯</button>
+            <button class="primary" onclick="openEditor('{{ m.key }}')">編輯選單</button>
+            <div style="display:flex; gap:8px;">
+                <button class="btn-sm" onclick="renameIdentity('{{ m.key }}')">改名稱</button>
+                {% if not m.isSystem %}<button class="btn-sm danger" onclick="deleteIdentity('{{ m.key }}')">刪除身分</button>{% endif %}
+            </div>
         </div>
         {% endfor %}
     </div>
+</div>
+
+<div class="panel">
+    <h2>指定個人的身分</h2>
+    <p class="rm-note" style="margin: -6px 0 14px;">平常每個人的身分是系統依資料自動判斷的。如果某個人需要看別種選單（例如客人原本選零售，後來要改成批發），可以在這裡指定，按下去就會立刻換成對應的選單。只列出已經綁定 LINE 的人。</p>
+    <div class="form-row">
+        <div><input type="text" id="pp-q" placeholder="輸入姓名或編號搜尋（空白＝列出前 30 位）" onkeydown="if (event.key === 'Enter') searchPeople()"></div>
+        <div style="flex: none; min-width: 0;"><button class="primary" onclick="searchPeople()">搜尋</button></div>
+    </div>
+    <div id="pp-result"></div>
 </div>
 
 <div class="panel" id="rm-editor" style="display:none">
@@ -395,6 +416,63 @@ function discardDraft() {
     }).catch(function (e) { showMsg(e.message, false); setBusy(false); });
 }
 var CHANGED = false;
+
+// ---------- 身分管理 ----------
+function pageMsg(text, ok) {
+    var box = el('rm-pagemsg');
+    box.textContent = text || '';
+    box.className = 'rm-msg' + (text ? (ok ? ' ok' : ' err') : '');
+}
+function identityOf(key) { return DATA.identities.filter(function (i) { return i.key === key; })[0]; }
+function addIdentity() {
+    api('POST', '/admin/richmenu/identities', { label: el('ni-label').value, hint: el('ni-hint').value })
+        .then(function () { location.reload(); }).catch(function (e) { pageMsg(e.message, false); });
+}
+function renameIdentity(key) {
+    var cur = identityOf(key);
+    var label = prompt('新的身分名稱', cur.label);
+    if (label === null) return;
+    api('POST', '/admin/richmenu/identities/' + key, { label: label, hint: cur.hint })
+        .then(function () { location.reload(); }).catch(function (e) { pageMsg(e.message, false); });
+}
+function deleteIdentity(key) {
+    var cur = identityOf(key);
+    if (!confirm('確定要刪除身分「' + cur.label + '」嗎？\n它的選單草稿與已發布的選單都會一起刪除。')) return;
+    api('POST', '/admin/richmenu/identities/' + key + '/delete')
+        .then(function () { location.reload(); }).catch(function (e) { pageMsg(e.message, false); });
+}
+
+// ---------- 指定個人的身分 ----------
+function searchPeople() {
+    api('GET', '/admin/richmenu/people?q=' + encodeURIComponent(el('pp-q').value)).then(function (people) {
+        var box = el('pp-result');
+        box.innerHTML = '';
+        if (!people.length) { box.textContent = '找不到已綁定 LINE 的人'; return; }
+        var table = document.createElement('table');
+        var head = document.createElement('tr');
+        ['姓名', '編號', '自動判斷', '實際身分'].forEach(function (t) { var th = document.createElement('th'); th.textContent = t; head.appendChild(th); });
+        table.appendChild(head);
+        people.forEach(function (p) {
+            var tr = document.createElement('tr');
+            [p.name, p.note, p.ruleIdentity ? identityOf(p.ruleIdentity).label : '（預設）'].forEach(function (t) { var td = document.createElement('td'); td.textContent = t; tr.appendChild(td); });
+            var td = document.createElement('td');
+            var sel = document.createElement('select');
+            var auto = document.createElement('option'); auto.value = ''; auto.textContent = '依自動判斷'; sel.appendChild(auto);
+            DATA.identities.forEach(function (i) { var o = document.createElement('option'); o.value = i.key; o.textContent = i.label; sel.appendChild(o); });
+            sel.value = p.overrideIdentity || '';
+            sel.onchange = function () {
+                sel.disabled = true;
+                api('POST', '/admin/richmenu/people/override', { lineUserId: p.lineUserId, identity: sel.value })
+                    .then(function () { pageMsg('已更新「' + p.name + '」的身分，選單已換過去', true); sel.disabled = false; })
+                    .catch(function (e) { pageMsg(e.message, false); searchPeople(); });
+            };
+            td.appendChild(sel); tr.appendChild(td);
+            table.appendChild(tr);
+        });
+        box.appendChild(table);
+    }).catch(function (e) { pageMsg(e.message, false); });
+}
+
 function refreshCards() { CHANGED = true; }
 </script>
 {% endblock %}

@@ -16,8 +16,7 @@ import {
 import { CATEGORY_LABELS, applyMembershipPurchase, membershipMonths, coachClassCounts, createRevenueEntry, dailySummary, monthlyEntries, monthlySummary, paymentMethodSuggestions, revenueOut } from '../services/revenue.js';
 import * as cash from '../services/cash.js';
 import { runImport } from '../services/legacy.js';
-import { unlinkRichMenu } from '../lib/line.js';
-import { MEMBER_KIND_SQL } from '../services/people.js';
+import { MEMBER_KIND_SQL, releaseMenu } from '../services/people.js';
 
 const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%f000Z','now')";
 export const admin = new Hono();
@@ -222,7 +221,7 @@ admin.post('/members/:id/unbind', async (c) => {
   if (!m) fail(404, '找不到會員');
   if (m.line_user_id) {
     await db.run(`UPDATE members SET line_user_id = NULL, updated_at = ${NOW_SQL} WHERE id = ?`, m.id);
-    await unlinkRichMenu(c.env, m.line_user_id);
+    await releaseMenu(c.get('db'), c.env, m.line_user_id);
   }
   return c.json({ status: 'success' });
 });
@@ -241,7 +240,7 @@ admin.post('/members/:id/delete', async (c) => {
       OR EXISTS (SELECT 1 FROM revenue_details WHERE coach_id = ?1 OR customer_name = ?2)
       OR EXISTS (SELECT 1 FROM schedules WHERE coach_id = ?1)
       OR EXISTS (SELECT 1 FROM admin_users WHERE linked_member_id = ?1) AS used`, m.id, m.name);
-  if (m.line_user_id) await unlinkRichMenu(c.env, m.line_user_id);
+  if (m.line_user_id) await releaseMenu(c.get('db'), c.env, m.line_user_id);
   if (used?.used) {
     await db.run(`UPDATE members SET is_active = 0, line_user_id = NULL, updated_at = ${NOW_SQL} WHERE id = ?`, m.id);
     return c.json({ status: 'deactivated', message: `${m.name} 有歷史紀錄，已改成停用（資料保留）` });
@@ -527,7 +526,7 @@ admin.post('/venue-coaches/:id/unbind', async (c) => {
   if (!v) fail(404, '找不到場租教練');
   if (v.line_user_id) {
     await db.run(`UPDATE venue_rental_coaches SET line_user_id = NULL, updated_at = ${NOW_SQL} WHERE id = ?`, v.id);
-    await unlinkRichMenu(c.env, v.line_user_id);
+    await releaseMenu(c.get('db'), c.env, v.line_user_id);
   }
   return c.json({ status: 'success' });
 });
