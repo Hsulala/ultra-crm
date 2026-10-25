@@ -228,6 +228,9 @@
             {% if current_user.role in ["manager", "front_desk", "super_admin"] %}
             <a href="/admin/venue-coaches/page" data-key="venue-coaches" class="{% if active == 'venue-coaches' %}active{% endif %}" title="場租教練">{{ ico("M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z M12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z") }}<span class="label">場租教練</span></a>
             {% endif %}
+            {% if features.richmenu and current_user.role in ["manager", "super_admin"] %}
+            <a href="/admin/richmenu/page" data-key="richmenu" class="{% if active == 'richmenu' %}active{% endif %}" title="圖文選單">{{ ico("M3 3h18v18H3z M3 9h18 M9 21V9") }}<span class="label">圖文選單</span></a>
+            {% endif %}
             {% if current_user.role in ["manager", "super_admin"] %}
             <a href="/admin/settings/items/page" data-key="settings" class="{% if active == 'settings' %}active{% endif %}" title="設定">{{ ico("M21 4h-7 M10 4H3 M21 12h-9 M8 12H3 M21 20h-5 M12 20H3 M14 2v4 M8 10v4 M16 18v4") }}<span class="label">設定</span></a>
             {% endif %}

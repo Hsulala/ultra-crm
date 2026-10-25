@@ -14,6 +14,8 @@
   // 讓程式在資料庫附近執行（一頁要查很多次資料庫，來回時間差很多）
   "placement": { "mode": "smart" },
   "observability": { "enabled": true },
+  // 可選功能（逗號分隔）：richmenu = 圖文選單管理。不想開的店家把它拿掉就好
+  "vars": { "FEATURES": "richmenu" },
   // 每天台北 00:10：會籍到期自動解除綁定（帳號免費方案最多 5 個排程，這是第 5 個）
   "triggers": { "crons": ["10 16 * * *"] }
   // 金鑰與密碼用 secret 設定（npx wrangler secret put 名稱）：

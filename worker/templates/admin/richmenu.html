@@ -1,0 +1,400 @@
+{% extends "admin/base.html" %}
+{% block title %}圖文選單 - Ultra Fitness 後台{% endblock %}
+{% block content %}
+<style>
+    .rm-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+    .rm-card { border: 3px solid var(--ink); border-radius: 14px; padding: 14px; background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
+    .rm-card h3 { margin: 0; font-size: 17px; font-weight: 900; }
+    .rm-card .hint { color: var(--muted); font-size: 13px; min-height: 36px; }
+    .rm-thumb { width: 100%; aspect-ratio: 2500 / 1686; border: 2px solid var(--ink); border-radius: 8px; background: var(--soft) center / cover no-repeat; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
+    .rm-pills { display: flex; gap: 6px; flex-wrap: wrap; min-height: 28px; }
+    .rm-editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
+    @media (max-width: 900px) { .rm-editor-grid { grid-template-columns: 1fr; } }
+    .rm-stage { position: relative; width: 100%; max-width: 560px; background: var(--soft) center / 100% 100% no-repeat; border: 3px solid var(--ink); border-radius: 10px; overflow: hidden; }
+    .rm-stage .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; }
+    .rm-cell { position: absolute; border: 2px dashed rgba(17, 17, 17, .55); background: rgba(255, 255, 255, .12); cursor: pointer; display: flex; align-items: flex-start; justify-content: flex-start; }
+    .rm-cell:hover { background: rgba(236, 123, 45, .18); }
+    .rm-cell.sel { border: 3px solid var(--accent); background: rgba(236, 123, 45, .25); }
+    .rm-cell.bad::after { content: "!"; position: absolute; right: 6px; bottom: 4px; background: var(--danger); color: #fff; width: 20px; height: 20px; border-radius: 50%; font-size: 13px; font-weight: 900; text-align: center; line-height: 20px; }
+    .rm-cell .n { margin: 4px; background: var(--ink); color: #fff; font-weight: 900; font-size: 13px; border-radius: 999px; min-width: 22px; height: 22px; padding: 0 6px; text-align: center; line-height: 22px; }
+    .rm-layouts { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; }
+    .rm-layout { border: 2px solid var(--ink); border-radius: 8px; padding: 6px; background: #fff; cursor: pointer; width: 96px; text-align: center; font-size: 12px; font-family: inherit; color: var(--ink); }
+    .rm-layout.on { background: var(--accent-soft); border-color: var(--accent); box-shadow: 3px 3px 0 var(--accent); }
+    .rm-layout .mini { position: relative; width: 100%; background: var(--soft); margin-bottom: 4px; }
+    .rm-layout .mini i { position: absolute; border: 1px solid var(--ink); background: rgba(236, 123, 45, .25); box-sizing: border-box; }
+    .rm-sub { font-size: 13px; font-weight: 700; color: var(--muted); margin: 14px 0 6px; }
+    .rm-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+    .rm-list li { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border: 2px solid var(--rule); border-radius: 8px; cursor: pointer; font-size: 14px; }
+    .rm-list li.sel { border-color: var(--accent); background: var(--accent-soft); }
+    .rm-list li .n { background: var(--ink); color: #fff; font-weight: 900; font-size: 12px; border-radius: 999px; min-width: 22px; height: 22px; text-align: center; line-height: 22px; flex: none; }
+    .rm-list li .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rm-list li .miss { color: var(--danger); font-weight: 700; font-size: 12px; }
+    .rm-msg { display: none; padding: 10px 14px; border-radius: 10px; border: 2px solid var(--ink); font-weight: 700; margin: 0 0 14px; word-break: break-word; }
+    .rm-msg.ok { display: block; background: var(--ok-bg); color: var(--ok); }
+    .rm-msg.err { display: block; background: var(--danger-bg); color: var(--danger); }
+    .rm-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; align-items: center; }
+    .rm-note { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+</style>
+
+<h1 class="page-title">圖文選單</h1>
+<p class="page-hint">
+    LINE 聊天室下方的選單。每個身分各有一張：換圖片、換版型、改每一格按下去的動作都可以在這裡做。
+    改好先存成草稿，確認沒問題再按「發布」，客人才會看到；發布前的草稿不會影響現在的選單，發布後也能一鍵還原上一版。
+</p>
+
+<div class="panel">
+    <h2>各身分的選單</h2>
+    <div class="rm-cards">
+        {% for m in menus %}
+        <div class="rm-card">
+            <h3>{{ m.label }}</h3>
+            <div class="hint">{{ m.hint }}</div>
+            {% if m.live and m.live.imageUrl %}
+            <div class="rm-thumb" style="background-image: url('{{ m.live.imageUrl }}')"></div>
+            {% else %}
+            <div class="rm-thumb">尚未設定圖片</div>
+            {% endif %}
+            <div class="rm-pills">
+                {% if m.live %}<span class="badge badge-active">已發布 {{ m.live.publishedAt.slice(0, 10) }}</span>{% else %}<span class="badge">尚未發布</span>{% endif %}
+                {% if m.draft %}<span class="badge badge-coach">有未發布的草稿</span>{% endif %}
+            </div>
+            <button class="primary" onclick="openEditor('{{ m.key }}')">編輯</button>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
+<div class="panel" id="rm-editor" style="display:none">
+    <div class="panel-head">
+        <h2 id="rm-title">編輯</h2>
+        <button class="btn-outline" onclick="closeEditor()">關閉</button>
+    </div>
+    <div id="rm-msg" class="rm-msg"></div>
+
+    <div class="rm-editor-grid">
+        <div>
+            <div class="form-row">
+                <div><label>選單名稱（只給後台辨識）</label><input type="text" id="rm-name" maxlength="60" oninput="S.name = this.value"></div>
+                <div><label>聊天室下方的收合按鈕文字（最多 14 字）</label><input type="text" id="rm-chatbar" maxlength="14" oninput="S.chatBarText = this.value"></div>
+            </div>
+
+            <div class="rm-sub">1. 選版型</div>
+            <div id="rm-layouts"></div>
+
+            <div class="rm-sub">2. 上傳圖片</div>
+            <input type="file" id="rm-file" accept="image/png,image/jpeg" onchange="pickImage(this)">
+            <p class="rm-note" id="rm-imgnote"></p>
+
+            <div class="rm-sub">3. 設定每一格的動作（點圖上的格子，或點下面的清單）</div>
+            <ul class="rm-list" id="rm-cells"></ul>
+        </div>
+
+        <div>
+            <div class="rm-sub" style="margin-top:0">預覽</div>
+            <div class="rm-stage" id="rm-stage"></div>
+
+            <div class="rm-sub" id="rm-cell-title">這一格按下去要做什麼</div>
+            <div id="rm-cell-form">
+                <div class="form-row">
+                    <div>
+                        <label>動作</label>
+                        <select id="rm-kind" onchange="setKind(this.value)">
+                            <option value="preset">開啟系統功能（會員卡、預約…）</option>
+                            <option value="uri">開啟網址（官網、Instagram、地圖…）</option>
+                            <option value="tel">撥打電話</option>
+                            <option value="message">讓客人送出一段文字</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row" id="rm-f-preset"><div><label>功能</label><select id="rm-preset" onchange="setField('preset', this.value)"></select></div></div>
+                <div class="form-row" id="rm-f-uri"><div><label>網址（要 https:// 開頭）</label><input type="text" id="rm-uri" placeholder="https://" oninput="setField('uri', this.value)"></div></div>
+                <div class="form-row" id="rm-f-tel"><div><label>電話號碼</label><input type="text" id="rm-number" placeholder="例如 0912345678" oninput="setField('number', this.value)"></div></div>
+                <div class="form-row" id="rm-f-message"><div><label>送出的文字（機器人會照這句文字回覆，最多 300 字）</label><input type="text" id="rm-text" maxlength="300" oninput="setField('text', this.value)"></div></div>
+                <div class="form-row"><div><label>按鈕說明（選填，給視障輔助讀取，最多 20 字）</label><input type="text" id="rm-label" maxlength="20" oninput="setField('label', this.value)"></div></div>
+                <p class="rm-note">注意：圖片上印的字是圖片的一部分，這裡改了動作，圖片上的字不會自己變，需要的話請一起換圖。</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="rm-actions">
+        <button class="primary" id="rm-save" onclick="saveDraft()">儲存草稿</button>
+        <button class="primary" id="rm-publish" onclick="publishNow()">發布給客人</button>
+        <button class="btn-outline" id="rm-restore" onclick="restoreOld()">還原上一版</button>
+        <button class="btn-sm danger" id="rm-discard" onclick="discardDraft()">捨棄草稿</button>
+        <span class="rm-note" id="rm-status"></span>
+    </div>
+</div>
+
+<script>
+var DATA = {{ client|tojson }};
+var LAYOUTS = {};
+DATA.layouts.forEach(function (l) { LAYOUTS[l.key] = l; });
+var S = null;       // 目前編輯中的內容
+var BUSY = false;
+
+function el(id) { return document.getElementById(id); }
+function showMsg(text, ok) {
+    var box = el('rm-msg');
+    box.textContent = text || '';
+    box.className = 'rm-msg' + (text ? (ok ? ' ok' : ' err') : '');
+    if (text) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function api(method, path, body) {
+    return fetch(path, { method: method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+        .then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (j) {
+                if (!res.ok) throw new Error(typeof j.detail === 'string' ? j.detail : '操作失敗（' + res.status + '）');
+                return j;
+            });
+        });
+}
+function setBusy(b) {
+    BUSY = b;
+    ['rm-save', 'rm-publish', 'rm-restore', 'rm-discard'].forEach(function (id) { el(id).disabled = b; });
+}
+
+function load(data) {
+    S = {
+        identity: data.identity, label: data.identityLabel, name: data.name, chatBarText: data.chatBarText, layout: data.layout,
+        areas: data.areas, pool: data.areas.slice(), imageUrl: data.imageUrl, newImage: null, imgDims: null, selected: 0,
+        source: data.source, hasLive: data.hasLive, archived: data.archived,
+    };
+    measure(S.imageUrl);
+    render();
+}
+function measure(url) {
+    S.imgDims = null;
+    if (!url) return;
+    var img = new Image();
+    var mine = S;
+    img.onload = function () { if (S === mine && !S.newImage) { S.imgDims = { w: img.naturalWidth, h: img.naturalHeight }; renderImageNote(); } };
+    img.src = url;
+}
+
+function openEditor(identity) {
+    showMsg('');
+    api('GET', '/admin/richmenu/api/' + identity).then(function (data) {
+        load(data);
+        el('rm-editor').style.display = '';
+        el('rm-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }).catch(function (e) { alert(e.message); });
+}
+function closeEditor() { if (CHANGED) { location.reload(); return; } el('rm-editor').style.display = 'none'; S = null; }
+
+// ---------- 畫面 ----------
+function render() {
+    el('rm-title').textContent = '編輯：' + S.label;
+    el('rm-name').value = S.name;
+    el('rm-chatbar').value = S.chatBarText;
+    renderLayouts();
+    renderStage();
+    renderCells();
+    renderCellForm();
+    renderImageNote();
+    var st = { draft: '目前顯示的是尚未發布的草稿', live: '目前顯示的是已發布的內容（改了儲存會變成草稿）', 'default': '這個身分還沒設定過，已先帶入預設內容' };
+    el('rm-status').textContent = st[S.source] || '';
+    el('rm-restore').style.display = S.archived > 0 ? '' : 'none';
+    el('rm-discard').style.display = S.source === 'draft' ? '' : 'none';
+}
+
+function renderLayouts() {
+    var wrap = el('rm-layouts');
+    wrap.innerHTML = '';
+    [['large', '大型選單'], ['compact', '小型選單（較矮）']].forEach(function (g) {
+        var title = document.createElement('div');
+        title.className = 'rm-note';
+        title.textContent = g[1];
+        wrap.appendChild(title);
+        var row = document.createElement('div');
+        row.className = 'rm-layouts';
+        DATA.layouts.filter(function (l) { return l.size === g[0]; }).forEach(function (l) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'rm-layout' + (l.key === S.layout ? ' on' : '');
+            var mini = document.createElement('div');
+            mini.className = 'mini';
+            mini.style.aspectRatio = l.width + ' / ' + l.height;
+            l.cells.forEach(function (c) {
+                var i = document.createElement('i');
+                i.style.left = (c.x * 100) + '%'; i.style.top = (c.y * 100) + '%';
+                i.style.width = (c.w * 100) + '%'; i.style.height = (c.h * 100) + '%';
+                mini.appendChild(i);
+            });
+            b.appendChild(mini);
+            b.appendChild(document.createTextNode(l.label));
+            b.onclick = function () { setLayout(l.key); };
+            row.appendChild(b);
+        });
+        wrap.appendChild(row);
+    });
+}
+
+function setLayout(key) {
+    // 換成格數比較少的版型時，多出來的格子先記著；換回來就還在，不用重填
+    var n = LAYOUTS[key].cells.length;
+    S.areas.forEach(function (a, i) { S.pool[i] = a; });
+    var areas = [];
+    for (var i = 0; i < n; i += 1) areas.push(S.pool[i] || { kind: 'uri', uri: '', label: '' });
+    S.layout = key; S.areas = areas;
+    if (S.selected >= n) S.selected = 0;
+    render();
+}
+
+function curDims() { return S.newImage ? { w: S.newImage.w, h: S.newImage.h } : S.imgDims; }
+function imageUrlNow() { return S.newImage ? S.newImage.dataUrl : S.imageUrl; }
+
+function renderStage() {
+    var l = LAYOUTS[S.layout];
+    var stage = el('rm-stage');
+    stage.innerHTML = '';
+    stage.style.aspectRatio = l.width + ' / ' + l.height;
+    var url = imageUrlNow();
+    stage.style.backgroundImage = url ? 'url("' + url + '")' : 'none';
+    if (!url) { var e = document.createElement('div'); e.className = 'empty'; e.textContent = '還沒有圖片，請先上傳'; stage.appendChild(e); }
+    l.cells.forEach(function (c, i) {
+        var d = document.createElement('div');
+        d.className = 'rm-cell' + (i === S.selected ? ' sel' : '') + (problem(S.areas[i]) ? ' bad' : '');
+        d.style.left = (c.x * 100) + '%'; d.style.top = (c.y * 100) + '%';
+        d.style.width = (c.w * 100) + '%'; d.style.height = (c.h * 100) + '%';
+        var n = document.createElement('span');
+        n.className = 'n'; n.textContent = String(i + 1);
+        d.appendChild(n);
+        d.onclick = function () { S.selected = i; renderStage(); renderCells(); renderCellForm(); };
+        stage.appendChild(d);
+    });
+}
+
+function presetLabel(key) {
+    var p = DATA.presets.filter(function (x) { return x.key === key; })[0];
+    return p ? p.label : '';
+}
+function problem(a) {
+    if (a.kind === 'preset') return a.preset && presetLabel(a.preset) ? '' : '還沒選功能';
+    if (a.kind === 'uri') return a.uri ? '' : '網址還沒填';
+    if (a.kind === 'tel') return a.number ? '' : '電話還沒填';
+    if (a.kind === 'message') return a.text ? '' : '文字還沒填';
+    return '還沒設定';
+}
+function summary(a) {
+    if (a.kind === 'preset') return '系統功能：' + (presetLabel(a.preset) || '（未選）');
+    if (a.kind === 'uri') return '開網址：' + (a.uri || '（未填）');
+    if (a.kind === 'tel') return '撥電話：' + (a.number || '（未填）');
+    return '送出文字：' + (a.text ? '「' + a.text + '」' : '（未填）');
+}
+
+function renderCells() {
+    var ul = el('rm-cells');
+    ul.innerHTML = '';
+    S.areas.forEach(function (a, i) {
+        var li = document.createElement('li');
+        li.className = i === S.selected ? 'sel' : '';
+        var n = document.createElement('span'); n.className = 'n'; n.textContent = String(i + 1);
+        var t = document.createElement('span'); t.className = 't'; t.textContent = summary(a);
+        li.appendChild(n); li.appendChild(t);
+        var p = problem(a);
+        if (p) { var m = document.createElement('span'); m.className = 'miss'; m.textContent = p; li.appendChild(m); }
+        li.onclick = function () { S.selected = i; renderStage(); renderCells(); renderCellForm(); };
+        ul.appendChild(li);
+    });
+}
+
+function renderCellForm() {
+    var a = S.areas[S.selected];
+    el('rm-cell-title').textContent = '第 ' + (S.selected + 1) + ' 格按下去要做什麼';
+    el('rm-kind').value = a.kind;
+    var sel = el('rm-preset');
+    sel.innerHTML = '';
+    var blank = document.createElement('option'); blank.value = ''; blank.textContent = '請選擇…'; sel.appendChild(blank);
+    DATA.presets.forEach(function (p) { var o = document.createElement('option'); o.value = p.key; o.textContent = p.label; sel.appendChild(o); });
+    sel.value = a.preset || '';
+    el('rm-uri').value = a.uri || '';
+    el('rm-number').value = a.number || '';
+    el('rm-text').value = a.text || '';
+    el('rm-label').value = a.label || '';
+    ['preset', 'uri', 'tel', 'message'].forEach(function (k) { el('rm-f-' + k).style.display = a.kind === k ? '' : 'none'; });
+}
+
+function setKind(kind) { S.areas[S.selected].kind = kind; renderCellForm(); renderCells(); renderStage(); }
+function setField(name, value) { S.areas[S.selected][name] = value; renderCells(); renderStage(); }
+
+function renderImageNote() {
+    if (!S) return;
+    var l = LAYOUTS[S.layout];
+    var d = curDims();
+    var need = l.width + '×' + l.height;
+    var note = '這個版型的圖片要剛好是 ' + need + ' 像素、JPG 或 PNG、1MB 以內。';
+    if (d && (d.w !== l.width || d.h !== l.height)) note += '　目前這張是 ' + d.w + '×' + d.h + '，尺寸不符，請換圖或換版型。';
+    else if (S.newImage) note += '　已選擇新圖片「' + S.newImage.name + '」，記得按儲存。';
+    el('rm-imgnote').textContent = note;
+    el('rm-imgnote').style.color = d && (d.w !== l.width || d.h !== l.height) ? 'var(--danger)' : '';
+}
+
+function pickImage(input) {
+    var file = input.files && input.files[0];
+    if (!file) return;
+    if (file.type !== 'image/png' && file.type !== 'image/jpeg') { showMsg('圖片只能是 JPG 或 PNG', false); input.value = ''; return; }
+    if (file.size > 1024 * 1024) { showMsg('圖片不能超過 1MB（這張是 ' + (file.size / 1024 / 1024).toFixed(2) + 'MB），請壓縮後再上傳', false); input.value = ''; return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+        var dataUrl = String(reader.result);
+        var img = new Image();
+        img.onload = function () {
+            showMsg('');
+            S.newImage = { dataUrl: dataUrl, data: dataUrl.split(',')[1], w: img.naturalWidth, h: img.naturalHeight, name: file.name };
+            renderStage(); renderImageNote();
+        };
+        img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+}
+
+// ---------- 動作 ----------
+function payload() {
+    return { name: S.name, chatBarText: S.chatBarText, layout: S.layout, areas: S.areas, imageData: S.newImage ? S.newImage.data : undefined };
+}
+function saveDraft(quiet) {
+    if (BUSY) return Promise.resolve(false);
+    setBusy(true);
+    return api('POST', '/admin/richmenu/api/' + S.identity + '/draft', payload()).then(function (data) {
+        var keep = S.selected;
+        load(data); S.selected = keep; render();
+        if (!quiet) showMsg('草稿已儲存（還沒發布，客人看到的仍是舊的）', true);
+        setBusy(false);
+        return true;
+    }).catch(function (e) { showMsg(e.message, false); setBusy(false); return false; });
+}
+function publishNow() {
+    if (BUSY) return;
+    var bad = S.areas.map(function (a, i) { var p = problem(a); return p ? '第 ' + (i + 1) + ' 格：' + p : ''; }).filter(Boolean);
+    if (bad.length) { showMsg('還不能發布：' + bad.join('；'), false); return; }
+    if (!confirm('確定要發布「' + S.label + '」嗎？\n發布後，這個身分的所有客人會立刻換成新的選單。')) return;
+    saveDraft(true).then(function (ok) {
+        if (!ok) return;
+        setBusy(true);
+        showMsg('發布中，請稍候…', true);
+        api('POST', '/admin/richmenu/api/' + S.identity + '/publish').then(function (data) {
+            load(data); showMsg('已發布，客人現在看到的就是這一版', true);
+            setBusy(false); refreshCards();
+        }).catch(function (e) { showMsg(e.message, false); setBusy(false); });
+    });
+}
+function restoreOld() {
+    if (BUSY) return;
+    if (!confirm('要把「' + S.label + '」還原成上一版嗎？\n目前的草稿會被取代，已發布的這一版會變成舊版。')) return;
+    setBusy(true);
+    showMsg('還原中，請稍候…', true);
+    api('POST', '/admin/richmenu/api/' + S.identity + '/restore').then(function (data) {
+        load(data); showMsg('已還原成上一版', true); setBusy(false); refreshCards();
+    }).catch(function (e) { showMsg(e.message, false); setBusy(false); });
+}
+function discardDraft() {
+    if (BUSY || !confirm('要捨棄這份草稿嗎？（已發布的選單不受影響）')) return;
+    setBusy(true);
+    api('POST', '/admin/richmenu/api/' + S.identity + '/discard').then(function (data) {
+        load(data); showMsg('草稿已捨棄', true); setBusy(false); refreshCards();
+    }).catch(function (e) { showMsg(e.message, false); setBusy(false); });
+}
+var CHANGED = false;
+function refreshCards() { CHANGED = true; }
+</script>
+{% endblock %}

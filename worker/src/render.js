@@ -4,6 +4,7 @@ import { TEMPLATES } from './templates.gen.js';
 import { commas, dec2, fmt0, ntd } from './lib/money.js';
 import { formatTaipei } from './lib/time.js';
 import { pyDumps } from './lib/pyjson.js';
+import { featuresOf } from './lib/features.js';
 import { ADMIN_ROLE_LABELS, SHIFT_LABELS } from './services/people.js';
 import { MOVEMENT_TYPE_LABELS, SHIFT_ORDER } from './services/cash.js';
 
@@ -48,6 +49,6 @@ env.addGlobal('SHIFT_LABELS', SHIFT_LABELS);
 env.addGlobal('SHIFT_ORDER', SHIFT_ORDER);
 
 export function render(c, name, context, status = 200) {
-  const html = env.render(name, context);
+  const html = env.render(name, { features: featuresOf(c.env), ...context });
   return c.html(html, status);
 }

@@ -81,7 +81,8 @@ remote.get('/backup', async (c) => {
   if (c.get('remoteRole') !== 'write') return err(c, 403, '下載備份需要寫入金鑰');
   try {
     const db = c.get('db');
-    const names = (await db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT IN ('d1_migrations', 'import_guard') ORDER BY name")).map((r) => r.name);
+    // richmenu_menus（選單圖片，每列可達 1MB+）不放進備份：單一 SQL 語句超過 D1 的 100KB 上限，還原不了；選單可以在後台重新上傳
+    const names = (await db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT IN ('d1_migrations', 'import_guard', 'richmenu_menus') ORDER BY name")).map((r) => r.name);
     const tables = {};
     for (const name of names) {
       const rows = await db.all(`SELECT * FROM "${name.replace(/"/g, '""')}"`);

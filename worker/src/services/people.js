@@ -3,6 +3,8 @@ import { HttpError } from '../lib/http.js';
 import { hashPassword } from '../lib/auth.js';
 import { isoUtc, monthBounds, nowMs, nowUtc, parseInstant } from '../lib/time.js';
 import { linkRichMenu, unlinkRichMenu } from '../lib/line.js';
+import { featureOn } from '../lib/features.js';
+import { liveMenuId } from '../modules/richmenu/service.js';
 
 const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%f000Z','now')";
 export const ADMIN_ROLE_LABELS = { super_admin: '超級管理者', manager: '店長', front_desk: '櫃檯', coach: '教練' };
@@ -70,13 +72,17 @@ export async function redeemBindingCode(db, env, { code, lineUserId }) {
   const target = results[1].results[0];
   // 學員 → 學員版；會員（只買會籍）→ 會籍學員版；教練 → 教練版；場租教練 → 場租教練版
   const menuRole = binding.member_id != null ? await memberKind(db, target.id) : 'venue_coach';
-  const menu = richMenuIdForRole(env, menuRole);
+  const menu = await richMenuIdForRole(db, env, menuRole);
   if (menu) await linkRichMenu(env, lineUserId, menu);
   return { target, role: binding.member_id != null ? target.role : null };
 }
 
-// 角色 → 圖文選單（原本讀 settings.line_rich_menu_id_*，目前都沒設定，所以不會切換）
-function richMenuIdForRole(env, role) {
+// 角色 → 圖文選單：有開「圖文選單管理」就用後台發布中的那張；沒開、或這個身分還沒發布過，退回環境變數（原本的做法）
+async function richMenuIdForRole(db, env, role) {
+  if (featureOn(env, 'richmenu')) {
+    const id = await liveMenuId(db, String(role) === 'null' ? 'default' : String(role));
+    if (id) return id;
+  }
   const key = { null: 'LINE_RICH_MENU_ID_DEFAULT', student: 'LINE_RICH_MENU_ID_MEMBER', membership: 'LINE_RICH_MENU_ID_MEMBERSHIP', coach: 'LINE_RICH_MENU_ID_COACH', venue_coach: 'LINE_RICH_MENU_ID_VENUE_COACH' }[String(role)];
   return key ? env[key] || null : null;
 }
