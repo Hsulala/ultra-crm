@@ -48,7 +48,7 @@
             {% if today_entries %}
             <table class="wb-table">
                 {% for e in today_entries %}
-                <tr><td>{{ e.item_name }}<span class="wb-cat">{{ category_labels.get(e.item_category, e.item_category) }}</span></td><td class="r">${{ (e.amount)|fmt0 }}</td><td class="r">{{ e.payment_method }}{% if e.remittance_last5 %}（末五碼 {{ e.remittance_last5 }}）{% endif %}</td></tr>
+                <tr><td>{{ e.item_name }}{% if e.payment_kind and e.payment_kind != 'full' %} <span class="wb-cat">{{ {'deposit': '訂金', 'balance': '尾款', 'installment': '分期'}[e.payment_kind] }}</span>{% endif %}<span class="wb-cat">{{ category_labels.get(e.item_category, e.item_category) }}</span></td><td class="r">${{ (e.amount)|fmt0 }}</td><td class="r">{{ e.payment_method }}{% if e.remittance_last5 %}（末五碼 {{ e.remittance_last5 }}）{% endif %}</td></tr>
                 {% endfor %}
             </table>
             {% else %}

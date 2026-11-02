@@ -2,7 +2,8 @@
 import { Hono } from 'hono';
 import { currentMember, currentVenueCoach, lineUserId, requireMemberRole } from '../lib/auth.js';
 import { fail, parseBody, queryParam, readJson } from '../lib/http.js';
-import { verifySignature } from '../lib/line.js';
+import { replyMessages, verifySignature } from '../lib/line.js';
+import { CONTACT_KEYWORD, contactFlex } from '../lib/contact.js';
 import { taipeiToday } from '../lib/time.js';
 import { bookingOut, bookingsForCoach, createBooking, createVenueBooking, venueBookingOut } from '../services/bookings.js';
 import { activeContractsForCoach, classRecordsForMember, contractsForMember, createClassRecord, membersForContract, membersForContracts } from '../services/contracts.js';
@@ -153,6 +154,14 @@ lineWebhook.post('/webhook', async (c) => {
   const body = new Uint8Array(await c.req.arrayBuffer());
   const ok = await verifySignature(c.env.LINE_CHANNEL_SECRET, body, c.req.header('X-Line-Signature') ?? '');
   if (!ok) return c.json({ detail: '簽章驗證失敗' }, 401);
+  // 圖文選單的「聯絡我們」會讓客人送出關鍵字，這裡回一張 Flex 卡片（電話、地圖、Instagram、官網）
+  let events = [];
+  try { events = JSON.parse(new TextDecoder().decode(body)).events ?? []; } catch { /* 內容不是 JSON 就當作沒有事件 */ }
+  for (const event of events) {
+    if (event.type === 'message' && event.message?.type === 'text' && event.message.text.trim() === CONTACT_KEYWORD && event.replyToken) {
+      await replyMessages(c.env, event.replyToken, [contactFlex()]);
+    }
+  }
   return c.json({ status: 'ok' });
 });
 

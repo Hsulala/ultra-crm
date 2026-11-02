@@ -3,15 +3,16 @@ import { monthBounds } from '../lib/time.js';
 import { fromCents, money, toCents } from '../lib/money.js';
 
 export const CATEGORY_LABELS = { service: '服務', venue_rental: '場租', membership: '會籍', beverage: '飲料', coaching: '教練課', custom: '自訂項目' };
+export const PAYMENT_KIND_LABELS = { full: '全額', deposit: '訂金', balance: '尾款', installment: '分期' };
 const COMMON_PAYMENT_METHODS = ['現金', '匯款', '信用卡', 'LinePay'];
 
 // SQLite 的 sum 是浮點數；轉成分再加總，避免 0.1 + 0.2 這類誤差
 const sumCents = "CAST(round(sum(amount * 100)) AS INTEGER)";
 
 export async function createRevenueEntry(db, p) {
-  return db.first(`INSERT INTO revenue_details (entry_date, item_category, item_name, coach_id, content, payment_method, remittance_last5, amount, contract_id, entered_by_id, customer_name)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-  p.entry_date, p.item_category, p.item_name, p.coach_id ?? null, p.content ?? null, p.payment_method, p.remittance_last5 ?? null, money(p.amount), p.contract_id ?? null, p.entered_by_id, p.customer_name ?? null);
+  return db.first(`INSERT INTO revenue_details (entry_date, item_category, item_name, coach_id, content, payment_method, remittance_last5, amount, contract_id, entered_by_id, customer_name, payment_kind)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+  p.entry_date, p.item_category, p.item_name, p.coach_id ?? null, p.content ?? null, p.payment_method, p.remittance_last5 ?? null, money(p.amount), p.contract_id ?? null, p.entered_by_id, p.customer_name ?? null, p.payment_kind ?? 'full');
 }
 
 /** 會籍品項 → 月數（單次會籍、製卡費不算） */
@@ -63,8 +64,22 @@ export async function applyMembershipPurchase(db, { customerName, itemName, entr
 
 export const revenueOut = (r) => ({
   id: r.id, entry_date: r.entry_date, item_category: r.item_category, item_name: r.item_name, coach_id: r.coach_id,
-  payment_method: r.payment_method, remittance_last5: r.remittance_last5, amount: Number(r.amount),
+  payment_method: r.payment_method, remittance_last5: r.remittance_last5, amount: Number(r.amount), payment_kind: r.payment_kind ?? 'full',
 });
+
+/** 合約的應收（單價 × 堂數）、已收（連到這份合約的所有收款）、未收；免費合約應收為 0 */
+export async function contractBalances(db, ids) {
+  const out = new Map();
+  if (!ids.length) return out;
+  const marks = ids.map(() => '?').join(',');
+  const rows = await db.all(`SELECT c.id, c.status, c.unit_price * c.total_sessions AS due, (SELECT ${sumCents} FROM revenue_details r WHERE r.contract_id = c.id) AS paid_c FROM contracts c WHERE c.id IN (${marks})`, ...ids);
+  for (const r of rows) {
+    const due = r.status === 'free' ? 0 : Number(r.due);
+    const paid = fromCents(r.paid_c ?? 0);
+    out.set(r.id, { due, paid, unpaid: Math.max(0, due - paid) });
+  }
+  return out;
+}
 
 const byCategory = (rows) => Object.fromEntries(rows.map((r) => [r.item_category, fromCents(r.c)]));
 const total = (obj) => fromCents(Object.values(obj).reduce((s, v) => s + toCents(v), 0));

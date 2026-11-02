@@ -13,7 +13,7 @@ import {
   ADMIN_ROLE_LABELS, ITEM_CATEGORIES, adminAccountOut, assignShift, bindingCodeOut, createAdminAccount, generateBindingCode,
   itemOut, itemsGrouped, listActiveItems, listVenueCoaches, publishMonth, removeScheduleEntry, scheduleOut, venueCoachOut,
 } from '../services/people.js';
-import { CATEGORY_LABELS, applyMembershipPurchase, membershipMonths, coachClassCounts, createRevenueEntry, dailySummary, monthlyEntries, monthlySummary, paymentMethodSuggestions, revenueOut } from '../services/revenue.js';
+import { CATEGORY_LABELS, PAYMENT_KIND_LABELS, applyMembershipPurchase, contractBalances, membershipMonths, coachClassCounts, createRevenueEntry, dailySummary, monthlyEntries, monthlySummary, paymentMethodSuggestions, revenueOut } from '../services/revenue.js';
 import * as cash from '../services/cash.js';
 import { runImport } from '../services/legacy.js';
 import { MEMBER_KIND_SQL, releaseMenu } from '../services/people.js';
@@ -294,6 +294,7 @@ admin.get('/contracts/page', async (c) => {
     db.all("SELECT * FROM members WHERE role = 'student' ORDER BY name, id"),
     db.all('SELECT * FROM venue_rental_coaches WHERE is_active = 1 ORDER BY id'),
   ]);
+  const balances = await contractBalances(db, ids);
   const coachNames = new Map(coachRows.map((m) => [m.id, m.name]));
   const venueNames = new Map(venueRows.map((v) => [v.id, v.name]));
   const sessions = new Map(ids.map((id) => [id, []]));
@@ -305,7 +306,7 @@ admin.get('/contracts/page', async (c) => {
     return {
       id: x.id, contract_no: x.contract_no, student_names: (students.get(x.id) ?? []).map((m) => m.name).join('、'), coach_name: coachName,
       course_type: x.course_type, status: x.status, total_sessions: x.total_sessions, used_sessions: x.used_sessions, purchase_date: x.purchase_date,
-      expiry_date: x.expiry_date, unit_price: Number(x.unit_price), note: x.note, sessions: list, last_session: dated.length ? dated[dated.length - 1] : null,
+      expiry_date: x.expiry_date, unit_price: Number(x.unit_price), note: x.note, balance: balances.get(x.id), sessions: list, last_session: dated.length ? dated[dated.length - 1] : null,
       edit_json: JSON.stringify({ id: x.id, contract_no: x.contract_no ?? '', coach: x.coach_id != null ? `m-${x.coach_id}` : `v-${x.venue_coach_id}`, course_type: x.course_type,
         purchase_date: x.purchase_date, unit_price: Number(x.unit_price), total_sessions: x.total_sessions, used_sessions: x.used_sessions, status: x.status, note: x.note ?? '',
         member_ids: (students.get(x.id) ?? []).map((m) => m.id) }),
@@ -315,6 +316,16 @@ admin.get('/contracts/page', async (c) => {
     current_user: user, active: 'contracts', contracts: rows, coaches: coachRows, venue_coaches: venueCoaches, students: studentList,
     q, view, course, view_labels: VIEW_LABELS, page, pages, total,
   });
+});
+
+// 營收登記表單的「對應合約」選單：還沒上完或還有未收款的合約，附應收／已收
+admin.get('/contracts/options', async (c) => {
+  await requireRole(c, 'manager', 'front_desk');
+  const db = c.get('db');
+  const rows = await db.all("SELECT c.id, c.contract_no, c.purchase_date FROM contracts c WHERE c.status = 'active' ORDER BY c.purchase_date DESC, c.id DESC LIMIT 400");
+  const balances = await contractBalances(db, rows.map((r) => r.id));
+  const names = await membersForContracts(db, rows.map((r) => r.id));
+  return c.json(rows.map((r) => ({ id: r.id, contract_no: r.contract_no, purchase_date: r.purchase_date, students: (names.get(r.id) ?? []).map((m) => m.name).join('、'), ...balances.get(r.id) })));
 });
 
 admin.post('/contracts', async (c) => {
@@ -576,8 +587,10 @@ admin.post('/revenue', async (c) => {
   const user = await requireRole(c, 'manager', 'front_desk');
   const p = parseBody(await readJson(c), {
     entry_date: 'date', item_category: 'str', item_name: 'str', payment_method: 'str', amount: 'float',
-    coach_id: 'int?', content: 'str?', contract_id: 'int?', remittance_last5: 'str?', customer_name: 'str?',
+    coach_id: 'int?', content: 'str?', contract_id: 'int?', remittance_last5: 'str?', customer_name: 'str?', payment_kind: ['str', 'full'],
   });
+  if (!(p.payment_kind in PAYMENT_KIND_LABELS)) fail(400, '收款類型不正確');
+  if (p.contract_id != null && !await c.get('db').first('SELECT id FROM contracts WHERE id = ?', p.contract_id)) fail(400, '合約不存在');
   const last5 = String(p.remittance_last5 ?? '').trim();
   if (last5 && !/^\d{5}$/.test(last5)) fail(422, [{ type: 'value_error', loc: ['body', 'remittance_last5'], msg: 'Value error, 匯款末五碼必須是 5 位數字' }]);
   const db = c.get('db');

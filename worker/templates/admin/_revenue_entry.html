@@ -22,6 +22,19 @@
         <input type="text" id="re-customer" list="re-customer-options" autocomplete="off" placeholder="打字會出現會員名單">
         <datalist id="re-customer-options"></datalist>
     </div>
+    <div style="flex:0 0 120px; min-width:110px;">
+        <label>收款類型</label>
+        <select id="re-kind">
+            <option value="full">全額</option>
+            <option value="deposit">訂金</option>
+            <option value="balance">尾款</option>
+            <option value="installment">分期</option>
+        </select>
+    </div>
+    <div style="flex:2; min-width:200px; display:none;" id="re-contract-wrap">
+        <label>對應合約（尾款／分期必選；訂金如果合約已建立也請選）</label>
+        <select id="re-contract"><option value="">不指定合約</option></select>
+    </div>
     <div style="flex:1; min-width:110px;">
         <label>金額</label>
         <input type="number" id="re-amount" placeholder="金額" inputmode="numeric">
@@ -74,7 +87,9 @@
 
     // 攤平成一張清單：同一品項的分類、名稱、價格一次帶出
     const ALL = [];
-    CATS.forEach(([cat]) => (ITEMS[cat] || []).forEach((it) => ALL.push({ cat, name: it.name, price: it.price })));
+    // 以前把訂金／尾款／分開付／一半現金一半匯款都做成獨立品項；現在改用「收款類型」，這些舊變體不再出現在選單（歷史營收不受影響）
+    const LEGACY_VARIANT = /訂金|尾款|分開付|一半|\((現金|匯款)\)|\(\d+(現金|匯款)\)/;
+    CATS.forEach(([cat]) => (ITEMS[cat] || []).forEach((it) => { if (!LEGACY_VARIANT.test(it.name)) ALL.push({ cat, name: it.name, price: it.price }); }));
 
     let filterCat = "";   // "" = 全部分類
     let picked = null;    // { cat, name, price }
@@ -101,6 +116,24 @@
         b.onclick = () => { $("re-payment").value = pm; syncLast5(); };
         $("re-quick-pay").appendChild(b);
     });
+
+    // 收款類型與對應合約：選了訂金／尾款／分期才顯示合約選單；尾款、分期自動帶入未收金額
+    let contracts = [];
+    const kindSel = $("re-kind"), contractSel = $("re-contract");
+    const money = (n) => "$" + Number(n).toLocaleString();
+    fetch("/admin/contracts/options").then((r) => (r.ok ? r.json() : [])).then((list) => {
+        contracts = list;
+        contractSel.insertAdjacentHTML("beforeend", list.map((c) =>
+            `<option value="${c.id}">#${esc(c.contract_no || c.id)} ${esc(c.students || "")}（應收 ${money(c.due)}・已收 ${money(c.paid)}・未收 ${money(c.unpaid)}）</option>`).join(""));
+    });
+    function syncKind() {
+        const partial = kindSel.value !== "full";
+        $("re-contract-wrap").style.display = partial || contractSel.value ? "block" : "none";
+        const c = contracts.find((x) => String(x.id) === contractSel.value);
+        if (c && (kindSel.value === "balance" || kindSel.value === "installment") && c.unpaid > 0) $("re-amount").value = c.unpaid;
+    }
+    kindSel.addEventListener("change", syncKind);
+    contractSel.addEventListener("change", syncKind);
 
     // 選匯款／轉帳時才出現末五碼欄位
     function syncLast5() {
@@ -219,7 +252,14 @@
             payment_method: $("re-payment").value.trim(),
             remittance_last5: $("re-last5").value.trim() || null,
             customer_name: $("re-customer").value.trim() || null,
+            payment_kind: kindSel.value,
+            contract_id: contractSel.value ? Number(contractSel.value) : null,
         };
+        if ((payload.payment_kind === "balance" || payload.payment_kind === "installment") && !payload.contract_id) {
+            msg.className = "msg error"; msg.style.display = "block";
+            msg.textContent = "尾款／分期請選擇對應合約（還沒建合約的話，先建合約再登記）";
+            return;
+        }
         if (payload.remittance_last5 && payload.remittance_last5.length !== 5) {
             msg.className = "msg error"; msg.style.display = "block";
             msg.textContent = "匯款末五碼必須是 5 位數字，沒有的話請留空";

@@ -39,7 +39,7 @@
             {% for e in today_entries %}
             <tr>
                 <td>{{ category_labels.get(e.item_category, e.item_category) }}</td>
-                <td>{{ e.item_name }}</td>
+                <td>{{ e.item_name }}{% if e.payment_kind and e.payment_kind != 'full' %} <span class="pill">{{ {'deposit': '訂金', 'balance': '尾款', 'installment': '分期'}[e.payment_kind] }}</span>{% endif %}</td>
                 <td>{{ e.customer_name or "" }}</td>
                 <td>${{ (e.amount)|fmt0 }}</td>
                 <td>{{ e.payment_method }}{% if e.remittance_last5 %}（末五碼 {{ e.remittance_last5 }}）{% endif %}</td>
@@ -85,7 +85,7 @@
             <tr>
                 <td>{{ e.entry_date }}</td>
                 <td>{{ category_labels.get(e.item_category, e.item_category) }}</td>
-                <td>{{ e.item_name }}</td>
+                <td>{{ e.item_name }}{% if e.payment_kind and e.payment_kind != 'full' %} <span class="pill">{{ {'deposit': '訂金', 'balance': '尾款', 'installment': '分期'}[e.payment_kind] }}</span>{% endif %}</td>
                 <td>{{ e.customer_name or "" }}</td>
                 <td>{{ e.coach_name or "" }}</td>
                 <td>${{ (e.amount)|fmt0 }}</td>

@@ -1,14 +1,13 @@
 // Ultra 的圖文選單設定：身分、可選的功能、預設內容、怎麼找出某個身分的人。
 // 選單管理模組（src/modules/richmenu）本身不認得 Ultra，所有專案專屬的東西都集中在這裡。
+import { CONTACT_KEYWORD } from './lib/contact.js';
 import { MEMBER_KIND_SQL } from './services/people.js';
 
 // 與 liff/shared.js 的 LIFF_ID 同一個（所有頁面共用一個 LIFF，用 /頁面/ 開啟）
 const LIFF = 'https://liff.line.me/2007905512-Vv8dar8X';
 const uri = (path) => `${LIFF}/${path}/`;
 
-const phone = { kind: 'tel', number: '' };
-const location = { kind: 'uri', uri: '' };
-const instagram = { kind: 'uri', uri: '' };
+const contact = { kind: 'message', text: CONTACT_KEYWORD };
 const website = { kind: 'uri', uri: 'https://ultrafitness.com.tw' };
 const p = (preset) => ({ kind: 'preset', preset });
 
@@ -28,19 +27,20 @@ export const richMenuConfig = {
     { key: 'liff_card', label: '會員卡', uri: uri('card') },
     { key: 'liff_booking', label: '預約課程', uri: uri('booking') },
     { key: 'liff_my_bookings', label: '我的預約', uri: uri('my-bookings') },
+    { key: 'liff_inbody', label: 'InBody 體測紀錄', uri: uri('inbody') },
     { key: 'liff_my_contracts', label: '我的合約與堂數', uri: uri('my-contracts') },
     { key: 'liff_class_records', label: '上課內容紀錄', uri: uri('class-records') },
     { key: 'liff_record', label: '紀錄課程（教練）', uri: uri('record') },
   ],
 
-  // 第一次開啟編輯頁時的預設內容（依照現有的三張選單圖：由左到右、由上到下）。
-  // 電話、地圖、Instagram 的內容還沒填，發布前一定要在後台補上。
+  // 第一次開啟編輯頁時的預設內容（由左到右、由上到下）。對應 richmenu-images/ 裡的五張圖。
+  // 已綁定的客人不需要看地圖，電話／地圖／Instagram／官網都收進「聯絡我們」（送出關鍵字，webhook 回 Flex 卡片）。
   defaults: {
-    default: { layout: 'large_6', areas: [p('liff_bind'), website, p('liff_booking'), phone, location, instagram] },
-    student: { layout: 'large_6', areas: [p('liff_my_contracts'), website, p('liff_class_records'), phone, location, instagram] },
-    membership: { layout: 'large_6', areas: [p('liff_card'), website, p('liff_booking'), phone, location, instagram] },
-    coach: { layout: 'large_6', areas: [p('liff_record'), website, p('liff_my_bookings'), phone, location, instagram] },
-    venue_coach: { layout: 'large_6', areas: [p('liff_booking'), website, p('liff_my_bookings'), phone, location, instagram] },
+    default: { layout: 'large_4', areas: [p('liff_bind'), p('liff_booking'), website, contact] },
+    student: { layout: 'large_6', areas: [p('liff_my_contracts'), p('liff_booking'), p('liff_my_bookings'), p('liff_class_records'), p('liff_inbody'), contact] },
+    membership: { layout: 'large_6', areas: [p('liff_card'), p('liff_booking'), p('liff_my_bookings'), p('liff_inbody'), website, contact] },
+    coach: { layout: 'large_2h', areas: [p('liff_record'), p('liff_my_bookings')] },
+    venue_coach: { layout: 'large_2h', areas: [p('liff_booking'), p('liff_my_bookings')] },
   },
 
   // 某個身分目前有哪些人（發布時要把這些人換成新選單）

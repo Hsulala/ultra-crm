@@ -140,7 +140,7 @@
         <tr id="sessions-{{ c.id }}" class="session-detail" style="display:none">
             <td colspan="8">
                 <div class="session-meta" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-                    <span>單價 {{ (c.unit_price)|fmt0 }} 元{% if c.note %}　備註：{{ c.note }}{% endif %}</span>
+                    <span>單價 {{ (c.unit_price)|fmt0 }} 元{% if c.balance and c.balance.paid > 0 %}　應收 {{ (c.balance.due)|fmt0 }}・已收 {{ (c.balance.paid)|fmt0 }}・<b{% if c.balance.unpaid > 0 %} style="color:var(--danger)"{% endif %}>未收 {{ (c.balance.unpaid)|fmt0 }}</b>{% endif %}{% if c.note %}　備註：{{ c.note }}{% endif %}</span>
                     <span>
                         <button class="btn-sm" onclick="event.stopPropagation(); openEdit(this)" data-contract='{{ c.edit_json }}'>修改合約</button>
                         <button class="btn-sm danger" onclick="event.stopPropagation(); deleteContract({{ c.id }}, '{{ c.contract_no or c.id }}')">刪除</button>

@@ -111,15 +111,19 @@ test('功能有開：要登入、櫃檯沒權限、店長以上看得到頁面�
   assert.ok((await call('GET', '/admin/')).text.includes('/admin/richmenu/page'));
 });
 
-test('第一次開編輯：帶入依現有三張圖整理的預設內容（6 格，電話／地圖／IG 待補）', async () => {
+test('第一次開編輯：帶入預設內容；學員版 6 格、最後一格是「聯絡我們」，教練版只有 2 格', async () => {
   const { call, login } = setup();
   await login();
+  const student = (await call('GET', '/admin/richmenu/api/student')).data;
+  assert.equal(student.source, 'default');
+  assert.equal(student.layout, 'large_6');
+  assert.equal(student.areas.length, 6);
+  assert.equal(student.areas[0].preset, 'liff_my_contracts');
+  assert.deepEqual(student.areas[5], { kind: 'message', label: '', text: '聯絡我們' });
   const coach = (await call('GET', '/admin/richmenu/api/coach')).data;
-  assert.equal(coach.source, 'default');
-  assert.equal(coach.layout, 'large_6');
-  assert.equal(coach.areas.length, 6);
+  assert.equal(coach.layout, 'large_2h');
+  assert.equal(coach.areas.length, 2);
   assert.equal(coach.areas[0].preset, 'liff_record');
-  assert.equal(coach.areas[3].kind, 'tel');
 });
 
 test('儲存草稿：圖片尺寸不對、太大、不是圖片都會被擋並說明原因', async () => {
@@ -139,16 +143,17 @@ test('儲存草稿：圖片尺寸不對、太大、不是圖片都會被擋並�
   assert.ok(ok.data.hasImage);
 });
 
-test('發布前檢查：電話、地圖、IG 沒填就不能發布，且完全不會打到 LINE', async () => {
+test('發布前檢查：有格子的內容沒填就不能發布，且完全不會打到 LINE', async () => {
   const { call, login } = setup();
   await login();
   const line = fakeLine();
   try {
     const cur = (await call('GET', '/admin/richmenu/api/coach')).data;
-    await call('POST', '/admin/richmenu/api/coach/draft', { json: { name: cur.name, chatBarText: cur.chatBarText, layout: cur.layout, areas: cur.areas, imageData: GOOD() } });
+    const areas = [cur.areas[0], { kind: 'tel', number: '' }];
+    await call('POST', '/admin/richmenu/api/coach/draft', { json: { name: cur.name, chatBarText: cur.chatBarText, layout: cur.layout, areas, imageData: GOOD() } });
     const res = await call('POST', '/admin/richmenu/api/coach/publish');
     assert.equal(res.status, 400);
-    assert.match(res.data.detail, /第 4 格/);
+    assert.match(res.data.detail, /第 2 格/);
     assert.equal(line.calls.length, 0);
   } finally { line.restore(); }
 });
@@ -164,10 +169,10 @@ test('發布：建立選單→上傳圖片→把該身分的人換成新選單�
     const [create, upload, link] = line.calls;
     assert.equal(create.path, '/richmenu');
     assert.deepEqual(create.body.size, { width: 2500, height: 1686 });
-    assert.equal(create.body.areas.length, 6);
-    assert.deepEqual(create.body.areas[0].bounds, { x: 0, y: 0, width: 833, height: 843 });
+    assert.equal(create.body.areas.length, 2);
+    assert.deepEqual(create.body.areas[0].bounds, { x: 0, y: 0, width: 1250, height: 1686 });
     assert.equal(create.body.areas[0].action.uri, 'https://liff.line.me/2007905512-Vv8dar8X/record/');
-    assert.equal(create.body.areas[3].action.uri, 'tel:0212345678');
+    assert.equal(create.body.areas[1].action.uri, 'https://liff.line.me/2007905512-Vv8dar8X/my-bookings/');
     assert.equal(upload.path, '/richmenu/menu-1/content');
     assert.equal(upload.type, 'image/png');
     assert.equal(link.path, '/richmenu/bulk/link');

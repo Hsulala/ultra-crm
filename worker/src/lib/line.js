@@ -17,6 +17,7 @@ async function call(env, method, path, body) {
 
 export const linkRichMenu = (env, userId, menuId) => call(env, 'POST', `/user/${encodeURIComponent(userId)}/richmenu/${encodeURIComponent(menuId)}`);
 export const unlinkRichMenu = (env, userId) => call(env, 'DELETE', `/user/${encodeURIComponent(userId)}/richmenu`);
+export const replyMessages = (env, replyToken, messages) => call(env, 'POST', '/message/reply', { replyToken, messages });
 export const pushMessage = (env, userId, text) => call(env, 'POST', '/message/push', { to: userId, messages: [{ type: 'text', text }] });
 
 /** webhook 簽章：HMAC-SHA256(channel secret, body) 的 base64，固定時間比較 */
