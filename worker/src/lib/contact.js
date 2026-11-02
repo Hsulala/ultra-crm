@@ -4,9 +4,9 @@ export const CONTACT_KEYWORD = '聯絡我們';
 
 export const CONTACT = {
   name: 'Ultra Fitness',
-  phone: '',
-  mapUrl: '',
-  instagramUrl: '',
+  phone: '04-2389-0066',
+  mapUrl: 'https://share.google/fKipvbAzsocqDbi2T',
+  instagramUrl: 'https://www.instagram.com/ultrafitness.tw/',
   websiteUrl: 'https://ultrafitness.com.tw',
 };
 
