@@ -35,7 +35,7 @@
     <div id="panel-today">
         {% if today_entries %}
         <table>
-            <tr><th>品項分類</th><th>品項名稱</th><th>姓名</th><th>金額</th><th>付款方式</th>{% if current_user.role in ["manager", "super_admin"] %}<th></th>{% endif %}</tr>
+            <tr><th>品項分類</th><th>品項名稱</th><th>姓名</th><th>金額</th><th>付款方式</th><th>合約</th>{% if current_user.role in ["manager", "super_admin"] %}<th></th>{% endif %}</tr>
             {% for e in today_entries %}
             <tr>
                 <td>{{ category_labels.get(e.item_category, e.item_category) }}</td>
@@ -43,6 +43,7 @@
                 <td>{{ e.customer_name or "" }}</td>
                 <td>${{ (e.amount)|fmt0 }}</td>
                 <td>{{ e.payment_method }}{% if e.remittance_last5 %}（末五碼 {{ e.remittance_last5 }}）{% endif %}</td>
+                <td>{% if e.item_category in ['coaching', 'service', 'custom'] %}<button class="btn-sm" onclick="openLink({{ e.id }}, {{ e.contract_id or 'null' }}, '{{ e.payment_kind }}')">{% if e.contract_label %}#{{ e.contract_label }}{% else %}掛合約{% endif %}</button>{% endif %}</td>
                 {% if current_user.role in ["manager", "super_admin"] %}<td><button class="btn-sm danger" onclick="deleteRevenue({{ e.id }}, '{{ e.item_name }}', {{ e.amount }})">刪除</button></td>{% endif %}
             </tr>
             {% endfor %}
@@ -80,7 +81,7 @@
         <h2>{{ month_label }}收款明細（共 {{ month_entries|length }} 筆）</h2>
         {% if month_entries %}
         <table>
-            <tr><th>日期</th><th>品項分類</th><th>品項名稱</th><th>姓名</th><th>教練</th><th>金額</th><th>付款方式</th>{% if current_user.role in ["manager", "super_admin"] %}<th></th>{% endif %}</tr>
+            <tr><th>日期</th><th>品項分類</th><th>品項名稱</th><th>姓名</th><th>教練</th><th>金額</th><th>付款方式</th><th>合約</th>{% if current_user.role in ["manager", "super_admin"] %}<th></th>{% endif %}</tr>
             {% for e in month_entries %}
             <tr>
                 <td>{{ e.entry_date }}</td>
@@ -90,6 +91,7 @@
                 <td>{{ e.coach_name or "" }}</td>
                 <td>${{ (e.amount)|fmt0 }}</td>
                 <td>{{ e.payment_method }}{% if e.remittance_last5 %}（末五碼 {{ e.remittance_last5 }}）{% endif %}</td>
+                <td>{% if e.item_category in ['coaching', 'service', 'custom'] %}<button class="btn-sm" onclick="openLink({{ e.id }}, {{ e.contract_id or 'null' }}, '{{ e.payment_kind }}')">{% if e.contract_label %}#{{ e.contract_label }}{% else %}掛合約{% endif %}</button>{% endif %}</td>
                 {% if current_user.role in ["manager", "super_admin"] %}<td><button class="btn-sm danger" onclick="deleteRevenue({{ e.id }}, '{{ e.item_name }}', {{ e.amount }})">刪除</button></td>{% endif %}
             </tr>
             {% endfor %}
@@ -109,7 +111,48 @@
     #panel-month h2:first-child { margin-top: 0; }
 </style>
 
+<div id="link-modal" style="display:none; position:fixed; inset:0; background:rgba(17,17,17,0.5); z-index:120; align-items:center; justify-content:center;">
+    <div style="background:#fff; width:520px; max-width:92vw; padding:24px; border:3px solid var(--ink); border-radius:22px; box-shadow:8px 8px 0 var(--ink);">
+        <h2 style="margin:0 0 14px; font-size:17px;">把這筆收款掛到合約</h2>
+        <label>合約</label>
+        <select id="link-contract"><option value="">不掛合約</option></select>
+        <label style="margin-top:12px; display:block;">收款類型</label>
+        <select id="link-kind">
+            <option value="full">全額</option><option value="deposit">訂金</option><option value="balance">尾款</option><option value="installment">分期</option>
+        </select>
+        <div class="btn-row" style="margin-top:18px;">
+            <button class="primary" onclick="saveLink()">儲存</button>
+            <button class="btn-ghost" onclick="document.getElementById('link-modal').style.display='none'">取消</button>
+        </div>
+    </div>
+</div>
+
 <script>
+    let linkingId = null;
+    let contractOptionsLoaded = false;
+    async function openLink(id, contractId, kind) {
+        linkingId = id;
+        const sel = document.getElementById("link-contract");
+        if (!contractOptionsLoaded) {
+            const res = await fetch("/admin/contracts/options");
+            const list = res.ok ? await res.json() : [];
+            const m = (n) => "$" + Number(n).toLocaleString();
+            sel.insertAdjacentHTML("beforeend", list.map((c) => `<option value="${c.id}">#${c.contract_no || c.id} ${c.students || ""}（應收 ${m(c.due)}・已收 ${m(c.paid)}・未收 ${m(c.unpaid)}）</option>`).join(""));
+            contractOptionsLoaded = true;
+        }
+        sel.value = contractId ? String(contractId) : "";
+        document.getElementById("link-kind").value = kind || "full";
+        document.getElementById("link-modal").style.display = "flex";
+    }
+    async function saveLink() {
+        const v = document.getElementById("link-contract").value;
+        const res = await fetch(`/admin/revenue/${linkingId}/contract`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ contract_id: v ? Number(v) : null, payment_kind: document.getElementById("link-kind").value }),
+        });
+        if (res.ok) location.reload();
+        else { const b = await res.json().catch(() => ({})); alert(typeof b.detail === "string" ? b.detail : "儲存失敗"); }
+    }
     async function deleteRevenue(id, name, amount) {
         if (!confirm(`確定刪除這筆收款？\n${name}　$${Number(amount).toLocaleString()}\n\n刪除後無法復原。若是會籍收款，會員的會籍日期不會自動改回，請到會員頁手動調整。`)) return;
         const res = await fetch(`/admin/revenue/${id}/delete`, { method: "POST" });

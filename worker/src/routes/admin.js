@@ -13,7 +13,7 @@ import {
   ADMIN_ROLE_LABELS, ITEM_CATEGORIES, adminAccountOut, assignShift, bindingCodeOut, createAdminAccount, generateBindingCode,
   itemOut, itemsGrouped, listActiveItems, listVenueCoaches, publishMonth, removeScheduleEntry, scheduleOut, venueCoachOut,
 } from '../services/people.js';
-import { CATEGORY_LABELS, PAYMENT_KIND_LABELS, applyMembershipPurchase, contractBalances, membershipMonths, coachClassCounts, createRevenueEntry, dailySummary, monthlyEntries, monthlySummary, paymentMethodSuggestions, revenueOut } from '../services/revenue.js';
+import { CATEGORY_LABELS, CONTRACT_LABEL_SQL, PAYMENT_KIND_LABELS, applyMembershipPurchase, contractBalances, membershipMonths, coachClassCounts, createRevenueEntry, dailySummary, monthlyEntries, monthlySummary, paymentMethodSuggestions, revenueOut } from '../services/revenue.js';
 import * as cash from '../services/cash.js';
 import { runImport } from '../services/legacy.js';
 import { MEMBER_KIND_SQL, releaseMenu } from '../services/people.js';
@@ -558,7 +558,7 @@ admin.get('/revenue/page', async (c) => {
   const tab = c.req.query('tab') ?? 'today';
   const [performance, coachRows, daily, monthly, todayEntries, monthEntries, itemsJs, payments] = await Promise.all([
     coachClassCounts(db, year, month), db.all("SELECT id, name FROM members WHERE role = 'coach'"), dailySummary(db, today), monthlySummary(db, year, month),
-    db.all('SELECT * FROM revenue_details WHERE entry_date = ? ORDER BY id DESC', today), monthlyEntries(db, year, month), itemsJson(db), paymentMethodSuggestions(db),
+    db.all(`SELECT r.*, ${CONTRACT_LABEL_SQL} FROM revenue_details r WHERE entry_date = ? ORDER BY id DESC`, today), monthlyEntries(db, year, month), itemsJson(db), paymentMethodSuggestions(db),
   ]);
   const coachNames = new Map(coachRows.map((m) => [m.id, m.name]));
   return render(c, 'admin/revenue.html', {
@@ -572,6 +572,30 @@ admin.get('/revenue/page', async (c) => {
   });
 });
 // 刪除營收：店長以上。現金收款的那天如果已經交班結帳，刪了會讓對帳對不上，所以擋下
+// 事後把收款掛到合約（先收款、後建合約的情況），或改掛／取消。只改歸屬，不動金額，所以不受日結限制。
+admin.post('/revenue/:id/contract', async (c) => {
+  await requireRole(c, 'manager', 'front_desk');
+  const db = c.get('db');
+  const p = parseBody(await readJson(c), { contract_id: 'int?', payment_kind: 'str?' });
+  const r = await db.first('SELECT * FROM revenue_details WHERE id = ?', pathId(c, 'id'));
+  if (!r) fail(404, '找不到這筆收款');
+  if (p.contract_id != null && !await db.first('SELECT id FROM contracts WHERE id = ?', p.contract_id)) fail(400, '合約不存在');
+  if (p.payment_kind != null && !(p.payment_kind in PAYMENT_KIND_LABELS)) fail(400, '收款類型不正確');
+  await db.run('UPDATE revenue_details SET contract_id = ?, payment_kind = ? WHERE id = ?', p.contract_id ?? null, p.payment_kind ?? r.payment_kind, r.id);
+  return c.json({ status: 'ok' });
+});
+
+// 合約頁「掛上收款」：還沒掛合約的收款（教練課／服務／自訂），這份合約學員名字對得上的排最前面
+admin.get('/contracts/:id/unlinked-revenue', async (c) => {
+  await requireRole(c, 'manager', 'front_desk');
+  const db = c.get('db');
+  const id = pathId(c, 'id');
+  const names = ((await membersForContracts(db, [id])).get(id) ?? []).map((m) => m.name);
+  const rows = await db.all("SELECT * FROM revenue_details WHERE contract_id IS NULL AND item_category IN ('coaching', 'service', 'custom') ORDER BY entry_date DESC, id DESC LIMIT 120");
+  const out = rows.map((r) => ({ id: r.id, entry_date: r.entry_date, item_name: r.item_name, customer_name: r.customer_name, amount: Number(r.amount), payment_method: r.payment_method, payment_kind: r.payment_kind, match: names.includes(r.customer_name) }));
+  return c.json(out.sort((a, b) => Number(b.match) - Number(a.match)));
+});
+
 admin.post('/revenue/:id/delete', async (c) => {
   await requireRole(c, 'manager');
   const db = c.get('db');

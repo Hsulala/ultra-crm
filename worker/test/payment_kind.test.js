@@ -50,3 +50,22 @@ test('收款類型不正確、合約不存在都會被擋；沒指定類型就�
   assert.equal((await call('POST', '/admin/revenue', entry({ contract_id: 99 }))).status, 400);
   assert.equal((await call('POST', '/admin/revenue', entry({}))).data.payment_kind, 'full');
 });
+
+test('雙向掛合約：先收款後建合約，可從收款端或合約端事後掛上，也能取消', async () => {
+  const { call } = await setup();
+  const dep = (await call('POST', '/admin/revenue', entry({ customer_name: '小明' }))).data;
+  assert.equal((await call('GET', '/admin/contracts/options')).data[0].paid, 0);
+  // 合約端：小明這筆排最前面
+  const list = (await call('GET', '/admin/contracts/1/unlinked-revenue')).data;
+  assert.equal(list[0].id, dep.id);
+  assert.equal(list[0].match, true);
+  // 收款端掛上並標成訂金
+  assert.equal((await call('POST', `/admin/revenue/${dep.id}/contract`, { contract_id: 1, payment_kind: 'deposit' })).status, 200);
+  assert.equal((await call('GET', '/admin/contracts/options')).data[0].paid, 6700);
+  assert.equal((await call('GET', '/admin/contracts/1/unlinked-revenue')).data.length, 0);
+  assert.match((await call('GET', '/admin/revenue/page')).text, /#A1/);
+  // 取消
+  assert.equal((await call('POST', `/admin/revenue/${dep.id}/contract`, { contract_id: null })).status, 200);
+  assert.equal((await call('GET', '/admin/contracts/options')).data[0].paid, 0);
+  assert.equal((await call('POST', `/admin/revenue/${dep.id}/contract`, { contract_id: 99 })).status, 400);
+});

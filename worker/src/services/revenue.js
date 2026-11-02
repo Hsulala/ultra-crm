@@ -4,6 +4,8 @@ import { fromCents, money, toCents } from '../lib/money.js';
 
 export const CATEGORY_LABELS = { service: '服務', venue_rental: '場租', membership: '會籍', beverage: '飲料', coaching: '教練課', custom: '自訂項目' };
 export const PAYMENT_KIND_LABELS = { full: '全額', deposit: '訂金', balance: '尾款', installment: '分期' };
+// 這筆收款掛在哪份合約（沒掛就是 null）
+export const CONTRACT_LABEL_SQL = '(SELECT coalesce(c.contract_no, c.id) FROM contracts c WHERE c.id = r.contract_id) AS contract_label';
 const COMMON_PAYMENT_METHODS = ['現金', '匯款', '信用卡', 'LinePay'];
 
 // SQLite 的 sum 是浮點數；轉成分再加總，避免 0.1 + 0.2 這類誤差
@@ -119,7 +121,7 @@ export async function coachClassCounts(db, year, month) {
 
 export async function monthlyEntries(db, year, month) {
   const [start, end] = monthBounds(year, month);
-  return db.all('SELECT * FROM revenue_details WHERE entry_date >= ? AND entry_date < ? ORDER BY entry_date DESC, id DESC', start, end);
+  return db.all(`SELECT r.*, ${CONTRACT_LABEL_SQL} FROM revenue_details r WHERE entry_date >= ? AND entry_date < ? ORDER BY entry_date DESC, id DESC`, start, end);
 }
 
 export async function paymentMethodSuggestions(db) {
