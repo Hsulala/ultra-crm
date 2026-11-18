@@ -40,7 +40,7 @@
             if (!list) return;
             const upcoming = list.filter((b) => b.slot_date >= today());
             if (!upcoming.length) {
-                content.innerHTML = `<div class="empty-state"><div class="mark">◆</div>目前沒有排定的課</div>`;
+                content.innerHTML = `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4 M16 2v4 M3 6h18v15H3z M3 10h18"/></svg></div>目前沒有排定的課</div>`;
                 return;
             }
             const byDay = new Map();

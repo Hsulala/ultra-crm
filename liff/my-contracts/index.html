@@ -59,7 +59,7 @@
             const cardLink = me && me.membership_active_until ? `<a class="card menu-link" href="../card/">出示會員卡<span>→</span></a>` : "";
 
             if (contracts.length === 0) {
-                content.innerHTML = cardLink + `<div class="empty-state"><div class="mark">◆</div>目前沒有查到合約紀錄</div>`;
+                content.innerHTML = cardLink + `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8 M10 9H8"/></svg></div>目前沒有查到合約紀錄</div>`;
                 return;
             }
             content.innerHTML = cardLink + contracts.map(renderContract).join("");

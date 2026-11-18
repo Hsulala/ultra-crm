@@ -7,6 +7,7 @@
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
 <title>會員卡</title>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script src="../vendor/qrcode.js"></script>
 <link rel="stylesheet" href="../shared.css">
 <style>
     /* 會員卡：乾淨的黑底卡。防分享靠「會動的東西」—— 即時跳秒的時鐘與閃爍圓點，截圖是靜止的，櫃台一看就知道 */
@@ -27,6 +28,13 @@
     .clock-date { font-size: 14px; opacity: .85; margin-top: 6px; }
     .pulse { display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); margin-right: 10px; vertical-align: middle; animation: pulse 1s ease-in-out infinite; }
     @keyframes pulse { 50% { transform: scale(.35); opacity: .35; } }
+    .visit { margin-top: 12px; font-size: 14px; }
+    .visit b { font-size: 16px; }
+    .qr-wrap { margin-top: 18px; text-align: center; }
+    .qr-box { width: 200px; height: 200px; margin: 0 auto; background: #fff; border-radius: 16px; padding: 12px; display: grid; place-items: center; }
+    .qr-box svg { width: 100%; height: 100%; display: block; }
+    .qr-wait { color: #5d5c58; font-size: 13px; }
+    .qr-note { margin-top: 8px; font-size: 13px; opacity: .85; }
     .note { text-align: center; font-size: 13px; color: var(--muted); margin-top: 16px; }
 </style>
 </head>
@@ -54,6 +62,26 @@
         document.getElementById("clock-date").textContent = `${d.getUTCFullYear()}/${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEK[d.getUTCDay()]}）`;
     }
 
+    function fmtDate(ymd) {
+        const d = new Date(ymd + "T00:00:00Z");
+        return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEK[d.getUTCDay()]}）`;
+    }
+
+    // 入場 QR：短效簽章，每 30 秒換一張；櫃台掃到就記進館（截圖過一會就失效）
+    async function loadQr() {
+        const box = document.getElementById("qr-box");
+        if (!box) return;
+        try {
+            const r = await apiFetch("/api/liff/membership-card/qr", DEV_LINE_USER_ID);
+            if (!r || !r.token) return;
+            const qr = qrcode(0, "M");
+            qr.addData(r.token); qr.make();
+            box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+        } catch (err) {
+            box.innerHTML = '<span class="qr-wait">QR 載入失敗，請稍後再試，或直接出示這個畫面給櫃台</span>';
+        }
+    }
+
     function daysLeft(until, today) {
         return Math.round((Date.parse(until) - Date.parse(today)) / 86400000);
     }
@@ -74,12 +102,19 @@
                 <div class="member-name">${card.name}</div>
                 <div class="member-sub">${card.card_no ? `卡號 ${card.card_no}　` : ""}會員編號 ${card.member_no}</div>
                 ${status}
-                ${card.until ? `<div class="period">會籍期間　<b>${card.start || "?"} ～ ${card.until}</b>${card.active && left <= 14 ? `<br>◆ 還有 ${left} 天到期，請洽櫃台續約` : ""}</div>` : ""}
+                ${card.until ? `<div class="period">會籍期間　<b>${card.start || "?"} ～ ${card.until}</b>${card.active && left <= 14 ? `<br>【提醒】還有 ${left} 天到期，請洽櫃台續約` : ""}</div>` : ""}
+                ${card.active ? `<div class="visit">上次來訪　<b>${card.last_visit ? fmtDate(card.last_visit) : "還沒有紀錄"}</b>　本月來 <b>${card.month_visits}</b> 天${card.checked_in_today ? "　✓ 今天已進館" : ""}</div>
+                <div class="qr-wrap"><div class="qr-box" id="qr-box"><span class="qr-wait">QR 載入中...</span></div><div class="qr-note">入場時請讓櫃台掃描　QR 每 30 秒自動更新</div></div>` : ""}
                 <div class="live"><div class="clock" id="clock"></div><div class="clock-date" id="clock-date"></div></div>
             </div>
             <div class="note">秒數與圓點會即時跳動，截圖畫面是靜止的</div>`;
             tick();
             setInterval(tick, 1000);
+            if (card.active) {
+                loadQr();
+                setInterval(loadQr, 30000);
+                document.addEventListener("visibilitychange", () => { if (!document.hidden) loadQr(); });
+            }
         } catch (err) {
             content.innerHTML = `<div class="error-box">載入失敗：${err.message}</div>`;
         }

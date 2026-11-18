@@ -50,7 +50,7 @@
             const links = PAGES[me.role] || [];
             content.innerHTML = links.length
                 ? links.map(([label, href]) => `<a class="card menu-link" href="${href}">${label}<span>→</span></a>`).join("")
-                : `<div class="empty-state"><div class="mark">◆</div>目前沒有可使用的功能</div>`;
+                : `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z"/></svg></div>目前沒有可使用的功能</div>`;
         } catch (err) {
             content.innerHTML = `<div class="error-box">載入失敗：${err.message}</div>`;
         }

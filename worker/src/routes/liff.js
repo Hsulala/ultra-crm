@@ -7,6 +7,9 @@ import { CONTACT_KEYWORD, contactFlex } from '../lib/contact.js';
 import { taipeiToday } from '../lib/time.js';
 import { bookingOut, bookingsForCoach, createBooking, createVenueBooking, venueBookingOut } from '../services/bookings.js';
 import { activeContractsForCoach, classRecordsForMember, contractsForMember, createClassRecord, membersForContract, membersForContracts } from '../services/contracts.js';
+import { cardToken, membershipActive, visitSummary } from '../services/checkins.js';
+import { recordsOfMember } from '../services/inbody.js';
+import { fileLinks } from './inbody.js';
 import { MEMBER_KIND_SQL, expireStaleCodes, publishedSchedule, redeemBindingCode, scheduleOut, submitUnavailability } from '../services/people.js';
 
 export const liff = new Hono();
@@ -67,11 +70,34 @@ liff.get('/membership-card', async (c) => {
   const member = await requireMemberRole(c, 'student');
   const today = taipeiToday();
   const until = member.membership_active_until;
+  const visits = await visitSummary(c.get('db'), member.id, today);
   return c.json({
     name: member.name, member_no: member.member_no, card_no: member.membership_card_no ?? null,
     start: member.membership_start_date ?? null, until: until ?? null, today,
-    active: !!until && until >= today && (!member.membership_start_date || member.membership_start_date <= today),
+    active: membershipActive(member, today),
+    last_visit: visits.last_visit, checked_in_today: visits.checked_in_today, month_visits: visits.month_visits,
   });
+});
+
+// 會員卡上的 QR（短效簽章，畫面每 30 秒換一次；櫃台掃到就記進館）。會籍沒效的不發。
+liff.get('/membership-card/qr', async (c) => {
+  const member = await requireMemberRole(c, 'student');
+  if (!membershipActive(member, taipeiToday())) return c.json({ token: null });
+  return c.json({ token: await cardToken(c.env, member.id), refresh_seconds: 30 });
+});
+
+// InBody：學員只能看自己的
+liff.get('/inbody/mine', async (c) => {
+  const member = await requireMemberRole(c, 'student');
+  return c.json(await recordsOfMember(c.get('db'), member.id));
+});
+liff.post('/inbody/:id/links', async (c) => {
+  const member = await requireMemberRole(c, 'student');
+  const id = Number(c.req.param('id'));
+  const rec = Number.isInteger(id) ? await c.get('db').first('SELECT member_id, has_image FROM inbody_records WHERE id = ?', id) : null;
+  if (!rec || rec.member_id !== member.id) fail(404, '找不到這筆紀錄');
+  if (!rec.has_image) fail(404, '這筆紀錄沒有照片');
+  return c.json(await fileLinks(c.env, id));
 });
 
 // 目前登入的 LINE 帳號綁到誰（綁定頁、教練預約頁用）

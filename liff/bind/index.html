@@ -45,6 +45,7 @@
             <label for="code">綁定碼</label>
             <input type="text" id="code" class="code-input" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="6 位數字">
             <p class="hint">6 位數字綁定碼請向櫃台索取，有效期限內只能使用一次</p>
+            <p class="hint">按下「確認綁定」，即表示你同意本館蒐集並保存你的會員資料與體測（InBody）等數據，僅供你本人與你的教練、櫃台人員查看，不會提供給其他人。</p>
             <button class="primary" id="submit">確認綁定</button>
         </div>`;
         document.getElementById("submit").addEventListener("click", submit);
@@ -58,7 +59,7 @@
         try {
             const r = await apiFetch("/api/liff/binding/redeem", DEV_LINE_USER_ID, { method: "POST", body: JSON.stringify({ code }) });
             if (!r) return;
-            showMessage(`<div class="success-toast">◆ 綁定成功：${r.name}（${ROLE_NAMES[r.role] || r.role}）</div>`);
+            showMessage(`<div class="success-toast">✓ 綁定成功：${r.name}（${ROLE_NAMES[r.role] || r.role}）</div>`);
             renderBound({ name: r.name, role: r.role });
             if (LIFF_ID && liff.isInClient()) setTimeout(() => liff.closeWindow(), 2500);
         } catch (err) {

@@ -8,6 +8,8 @@ import { internal, lineWebhook, liff } from './routes/liff.js';
 import { remote } from './routes/remote.js';
 import { richMenuRoutes } from './modules/richmenu/routes.js';
 import { richMenuConfig } from './richmenu.config.js';
+import { checkinRoutes } from './routes/checkin.js';
+import { inbodyAdmin, inbodyFiles } from './routes/inbody.js';
 import { bootstrapAdmin } from './services/people.js';
 
 const app = new Hono({ strict: true });
@@ -31,8 +33,11 @@ app.get('/admin', (c) => { const u = new URL(c.req.url); return c.redirect(`${u.
 app.get('/admin/', dashboard);
 // 可選功能：圖文選單管理（wrangler.jsonc 的 FEATURES 有 richmenu 才會啟用）
 app.route('/admin/richmenu', richMenuRoutes(richMenuConfig));
+app.route('/admin/checkin', checkinRoutes);
+app.route('/admin/inbody', inbodyAdmin);
 app.route('/admin', admin);
 app.route('/api/liff', liff);
+app.route('/files', inbodyFiles);
 app.route('/api/remote', remote);
 app.route('/line', lineWebhook);
 app.route('/internal', internal);

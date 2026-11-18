@@ -1,0 +1,124 @@
+{% extends "admin/base.html" %}
+{% block title %}進館掃碼 - Ultra Fitness 後台{% endblock %}
+{% block content %}
+<style>
+    .scan-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+    @media (max-width: 860px) { .scan-grid { grid-template-columns: 1fr; } }
+    .cam-box { position: relative; background: #141414; border: 3px solid var(--ink); border-radius: 16px; overflow: hidden; aspect-ratio: 4 / 3; display: grid; place-items: center; color: #fff; }
+    .cam-box video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
+    .cam-box.live video { display: block; }
+    .cam-box .cam-hint { padding: 20px; text-align: center; font-size: 14px; opacity: .85; }
+    .cam-box.live .cam-hint { display: none; }
+    .cam-frame { position: absolute; inset: 18%; border: 3px solid var(--accent); border-radius: 14px; display: none; pointer-events: none; }
+    .cam-box.live .cam-frame { display: block; }
+    #scan-result { margin-top: 16px; min-height: 120px; }
+    .res { border: 3px solid var(--ink); border-radius: 16px; box-shadow: var(--offset); padding: 16px 18px; }
+    .res.ok { background: var(--ok-bg); }
+    .res.bad { background: var(--danger-bg); }
+    .res.dup { background: var(--warn-bg); }
+    .res .who { font-size: 26px; font-weight: 900; line-height: 1.2; }
+    .res .who small { font-size: 14px; font-weight: 600; color: var(--muted); margin-left: 6px; }
+    .res .status { display: inline-block; margin-top: 8px; padding: 2px 14px; border: 2px solid var(--ink); border-radius: 999px; font-weight: 800; background: #fff; }
+    .res.bad .status { background: var(--danger); color: #fff; }
+    .res .line { margin-top: 8px; font-size: 15px; }
+    .res .line b { font-size: 17px; }
+    .gun-input { font-size: 18px; letter-spacing: .04em; }
+    .sug { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+    .sug button { text-align: left; background: #fff; border: 2px solid var(--ink); border-radius: 10px; padding: 8px 12px; font: inherit; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
+    .sug button:hover { background: var(--accent-soft); }
+    .sug small { color: var(--muted); }
+    dialog { border: 3px solid var(--ink); border-radius: 18px; box-shadow: var(--offset); padding: 20px 22px; max-width: 480px; width: calc(100% - 32px); }
+    dialog::backdrop { background: rgba(17,17,17,.5); }
+</style>
+
+<h1 class="page-title">進館掃碼</h1>
+<p class="page-hint">
+    會員出示 LINE 裡的會員卡，用這頁的相機（或條碼槍）掃 QR 就會記一筆進館；只是紀錄，不會扣堂數。
+    QR 每 30 秒更新一次，截圖或舊畫面掃不進來。
+</p>
+
+<div id="scan-msg" class="msg"></div>
+
+<div class="scan-grid">
+    <div class="panel">
+        <div class="panel-head"><h2>掃描</h2><button class="btn-outline" id="cam-btn" onclick="toggleCamera()">開啟相機</button></div>
+        <div class="cam-box" id="cam-box">
+            <video id="cam-video" playsinline muted></video>
+            <div class="cam-frame"></div>
+            <div class="cam-hint">按「開啟相機」後，把會員卡上的 QR 對準框內。<br>第一次使用瀏覽器會問是否允許使用相機。</div>
+        </div>
+        <canvas id="cam-canvas" style="display:none;"></canvas>
+        <div style="margin-top:16px;">
+            <label for="gun">條碼槍</label>
+            <input type="text" id="gun" class="gun-input" placeholder="游標停在這格，直接用條碼槍掃" autocomplete="off">
+        </div>
+        <div id="scan-result"></div>
+    </div>
+
+    <div class="panel">
+        <h2>手動點名</h2>
+        <p class="hint">會員手機沒電或網路不通時用。輸入姓名、會員編號或卡號。</p>
+        <input type="text" id="q" placeholder="搜尋會員" autocomplete="off">
+        <div class="sug" id="sug"></div>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel-head"><h2>今天進館（{{ today_rows|length }} 筆）</h2></div>
+    {% if today_rows %}
+    <table>
+        <tr><th>時間</th><th>會員</th><th>編號</th><th>方式</th><th>會籍</th>{% if can_delete %}<th></th>{% endif %}</tr>
+        {% for r in today_rows %}
+        <tr>
+            <td>{{ r.checked_in_at|tpe('%H:%M') }}</td>
+            <td><a href="#" onclick="showHistory({{ r.member_id }}); return false;">{{ r.name }}</a></td>
+            <td>{{ r.member_no }}</td>
+            <td>{{ '掃碼' if r.method == 'scan' else '手動' }}</td>
+            <td>{% if r.membership_ok %}<span class="badge badge-active">有效</span>{% else %}<span class="badge badge-refunded">已到期</span>{% endif %}</td>
+            {% if can_delete %}<td><button class="btn-sm danger" onclick="removeCheckin({{ r.id }})">刪除</button></td>{% endif %}
+        </tr>
+        {% endfor %}
+    </table>
+    {% else %}
+    <div class="empty">今天還沒有人進館</div>
+    {% endif %}
+</div>
+
+<div class="panel">
+    <div class="panel-head">
+        <h2>久未到訪的會員</h2>
+        <form method="get" style="display:flex; gap:8px; align-items:center;">
+            <label style="margin:0;" for="days">超過</label>
+            <select name="days" id="days" style="width:auto;" onchange="this.form.submit()">
+                {% for d in [7, 14, 21, 30, 60] %}<option value="{{ d }}" {% if d == days %}selected{% endif %}>{{ d }} 天</option>{% endfor %}
+            </select>
+            <span style="font-size:14px;">沒來</span>
+        </form>
+    </div>
+    <p class="hint">只列會籍還有效的會員，方便主動關心或提醒續約。{% if since %}到訪紀錄從 {{ since }} 開始累積，在這之前來過的不會有紀錄。{% else %}還沒有任何進館紀錄，之後掃碼就會開始累積。{% endif %}</p>
+    {% if lapsed %}
+    <table>
+        <tr><th>會員</th><th>編號</th><th>上次來訪</th><th>會籍到期</th><th></th></tr>
+        {% for m in lapsed %}
+        <tr>
+            <td>{{ m.name }}</td>
+            <td>{{ m.member_no }}</td>
+            <td>{% if m.last_visit %}{{ m.last_visit }}（{{ m.days_since }} 天前）{% else %}<span style="color:var(--muted);">尚無紀錄</span>{% endif %}</td>
+            <td>{{ m.membership_active_until }}</td>
+            <td><button class="btn-sm" onclick="showHistory({{ m.id }})">到訪紀錄</button></td>
+        </tr>
+        {% endfor %}
+    </table>
+    {% else %}
+    <div class="empty">沒有符合的會員</div>
+    {% endif %}
+</div>
+
+<dialog id="history-dialog">
+    <div class="panel-head"><h2 id="h-title">到訪紀錄</h2><button class="btn-sm" onclick="document.getElementById('history-dialog').close()">關閉</button></div>
+    <div id="h-body"></div>
+</dialog>
+
+<script src="/static/vendor/jsQR.js"></script>
+<script src="/static/checkin.js"></script>
+{% endblock %}

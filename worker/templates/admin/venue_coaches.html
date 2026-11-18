@@ -33,7 +33,7 @@
         <tr id="row-{{ c.id }}">
             <td id="name-{{ c.id }}">{{ c.name }}</td>
             <td id="phone-{{ c.id }}">{{ c.phone or "-" }}</td>
-            <td>{% if c.line_user_id %}◆ 已綁定{% else %}◇ 未綁定{% endif %}</td>
+            <td>{% if c.line_user_id %}<span class="pill ok">已綁定</span>{% else %}<span class="pill idle">未綁定</span>{% endif %}</td>
             <td>{% if c.is_active %}<span class="pill ok">啟用中</span>{% else %}<span class="pill off">已停用</span>{% endif %}</td>
             <td>
                 <button onclick="renameCoach({{ c.id }})" class="btn-sm">改名</button>

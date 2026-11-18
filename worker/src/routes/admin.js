@@ -239,6 +239,8 @@ admin.post('/members/:id/delete', async (c) => {
       OR EXISTS (SELECT 1 FROM bookings WHERE coach_id = ?1 OR created_by_id = ?1)
       OR EXISTS (SELECT 1 FROM revenue_details WHERE coach_id = ?1 OR customer_name = ?2)
       OR EXISTS (SELECT 1 FROM schedules WHERE coach_id = ?1)
+      OR EXISTS (SELECT 1 FROM checkins WHERE member_id = ?1)
+      OR EXISTS (SELECT 1 FROM inbody_records WHERE member_id = ?1)
       OR EXISTS (SELECT 1 FROM admin_users WHERE linked_member_id = ?1) AS used`, m.id, m.name);
   if (m.line_user_id) await releaseMenu(c.get('db'), c.env, m.line_user_id);
   if (used?.used) {

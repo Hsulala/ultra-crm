@@ -63,7 +63,7 @@
         try {
             const r = await apiFetch("/api/liff/bookings", DEV_LINE_USER_ID, { method: "POST", body: JSON.stringify(body) });
             if (!r) return;
-            showMessage(`<div class="success-toast">◆ 已預約：${c.student_names.join("、")}　${r.slot_date} ${r.slot_start_time.slice(0, 5)}</div>`);
+            showMessage(`<div class="success-toast">✓ 已預約：${c.student_names.join("、")}　${r.slot_date} ${r.slot_start_time.slice(0, 5)}</div>`);
             loadUpcoming();
         } catch (err) {
             showMessage(`<div class="error-box">預約失敗：${err.message}</div>`);
@@ -80,7 +80,7 @@
             const upcoming = list.filter((b) => b.slot_date >= today());
             box.innerHTML = `<div class="section-title">已排的預約</div>` + (upcoming.length
                 ? `<div class="card">${upcoming.map((b) => `<div class="booking-row"><span>${b.kind === "trial" ? "【體驗】" : ""}${(b.student_names || []).join("、") || names.get(b.contract_id) || "合約 #" + b.contract_id}｜${AREA_NAMES[b.area] || b.area}</span><b>${b.slot_date.slice(5)} ${b.slot_start_time.slice(0, 5)}</b></div>`).join("")}</div>`
-                : `<div class="empty-state"><div class="mark">◆</div>目前沒有預約</div>`);
+                : `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4 M16 2v4 M3 6h18v15H3z M3 10h18"/></svg></div>目前沒有預約</div>`);
         } catch (err) {
             box.innerHTML = `<div class="error-box">預約清單載入失敗：${err.message}</div>`;
         }
@@ -98,7 +98,7 @@
             contracts = await apiFetch("/api/liff/class-records/active-contracts", DEV_LINE_USER_ID);
             if (!contracts) return;
             if (!contracts.length) {
-                content.innerHTML = `<div class="empty-state"><div class="mark">◆</div>目前沒有還有剩餘堂數的合約</div>`;
+                content.innerHTML = `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8 M10 9H8"/></svg></div>目前沒有還有剩餘堂數的合約</div>`;
                 return;
             }
             renderForm();

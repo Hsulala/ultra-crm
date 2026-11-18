@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<title>InBody 體測紀錄</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<link rel="stylesheet" href="../shared.css">
+<style>
+    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+    .stat { border: 2px solid var(--ink); border-radius: 14px; padding: 8px 12px; background: var(--accent-soft); }
+    .stat .k { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .stat .v { font: italic 800 28px/1.1 "Barlow Condensed", sans-serif; }
+    .stat .v small { font: 700 12px "Noto Sans TC", sans-serif; color: var(--muted); margin-left: 3px; }
+    .stat .d { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .tabs { display: flex; gap: 8px; margin: 4px 0 10px; flex-wrap: wrap; }
+    .tabs button { font: inherit; font-size: 13px; font-weight: 800; padding: 3px 14px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; cursor: pointer; }
+    .tabs button.on { background: var(--ink); color: #fff; }
+    .chart { width: 100%; height: auto; display: block; }
+    .btns { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+    .btn-sm { font: inherit; font-size: 13px; font-weight: 800; padding: 4px 16px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; box-shadow: 2px 2px 0 var(--ink); cursor: pointer; }
+    .btn-sm:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--ink); }
+    details summary { cursor: pointer; font-size: 13px; font-weight: 700; color: var(--muted); margin-top: 8px; }
+    .note-line { font-size: 14px; margin-top: 8px; background: #f3f2ef; border-radius: 10px; padding: 6px 10px; }
+</style>
+</head>
+<body>
+<div class="page">
+    <div class="header">
+        <span class="eyebrow">INBODY</span>
+        <h1>InBody 體測紀錄</h1>
+        <p>每次測量的數字、變化趨勢與報告</p>
+    </div>
+    <div id="message"></div>
+    <div id="content"><div class="loading">載入中...</div></div>
+</div>
+
+<script src="../shared.js"></script>
+<script>
+    const DEV_LINE_USER_ID = "dev-student-1";
+    const FIELDS = [
+        { key: "weight", label: "體重", unit: "kg" },
+        { key: "skeletal_muscle", label: "骨骼肌重", unit: "kg" },
+        { key: "body_fat_pct", label: "體脂肪率", unit: "%" },
+        { key: "body_fat_mass", label: "體脂肪重", unit: "kg" },
+        { key: "bmi", label: "BMI", unit: "" },
+        { key: "bmr", label: "基礎代謝率", unit: "kcal" },
+        { key: "visceral_fat", label: "內臟脂肪等級", unit: "" },
+        { key: "inbody_score", label: "InBody 分數", unit: "分" },
+        { key: "body_water", label: "身體水分", unit: "L" },
+    ];
+    const TREND = ["weight", "skeletal_muscle", "body_fat_pct"];
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    const has = (v) => v !== null && v !== undefined;
+    let records = []; // 新的在前
+    let trendKey = "weight";
+
+    const fieldOf = (key) => FIELDS.find((f) => f.key === key);
+
+    // 與上一次比較（上一次沒有這項數字就不顯示）
+    function delta(key, i) {
+        const cur = records[i][key];
+        const prev = records.slice(i + 1).find((r) => has(r[key]));
+        if (!has(cur) || !prev) return "";
+        const d = Math.round((cur - prev[key]) * 10) / 10;
+        return d === 0 ? "與上次相同" : `較上次 ${d > 0 ? "▲" : "▼"} ${Math.abs(d)}`;
+    }
+
+    function statBox(key, i) {
+        const f = fieldOf(key), v = records[i][key];
+        if (!has(v)) return "";
+        return `<div class="stat"><div class="k">${f.label}</div><div class="v">${v}<small>${f.unit}</small></div><div class="d">${delta(key, i)}</div></div>`;
+    }
+
+    function chart(key) {
+        const f = fieldOf(key);
+        const pts = records.filter((r) => has(r[key])).slice().reverse(); // 舊→新
+        if (pts.length < 2) return `<div class="hint" style="margin:8px 0;">${f.label}累積 2 次以上的紀錄，就會出現趨勢圖</div>`;
+        const W = 320, H = 150, L = 34, R = 14, T = 16, B = 28;
+        const vals = pts.map((p) => p[key]);
+        let lo = Math.min(...vals), hi = Math.max(...vals);
+        if (hi - lo < 0.5) { lo -= 0.5; hi += 0.5; }
+        const pad = (hi - lo) * 0.15; lo -= pad; hi += pad;
+        const x = (i) => L + (i * (W - L - R)) / (pts.length - 1);
+        const y = (v) => T + ((hi - v) * (H - T - B)) / (hi - lo);
+        const line = pts.map((p, i) => `${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join(" ");
+        const dots = pts.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(p[key]).toFixed(1)}" r="4" fill="#ec7b2d" stroke="#111" stroke-width="2"/>`).join("");
+        const labels = pts.map((p, i) => (i === 0 || i === pts.length - 1 || pts.length <= 5)
+            ? `<text x="${x(i).toFixed(1)}" y="${(y(p[key]) - 8).toFixed(1)}" font-size="11" font-weight="700" text-anchor="middle" fill="#111">${p[key]}</text>` : "").join("");
+        const dates = [0, pts.length - 1].map((i) => `<text x="${x(i).toFixed(1)}" y="${H - 8}" font-size="10" text-anchor="${i === 0 ? "start" : "end"}" fill="#5d5c58">${pts[i].measured_on.slice(2)}</text>`).join("");
+        return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${f.label}趨勢圖">
+            <line x1="${L}" y1="${H - B}" x2="${W - R}" y2="${H - B}" stroke="#d2d0cb" stroke-width="2"/>
+            <polyline points="${line}" fill="none" stroke="#111" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+            ${dots}${labels}${dates}
+            <text x="2" y="${T + 4}" font-size="10" fill="#5d5c58">${f.unit}</text>
+        </svg>`;
+    }
+
+    function recordCard(r, i) {
+        const rows = FIELDS.filter((f) => has(r[f.key])).map((f) => `<div class="meta-row"><span>${f.label}</span><b>${r[f.key]} ${f.unit}</b></div>`).join("");
+        return `<div class="card">
+            <div class="card-title-row"><div class="card-title">${esc(r.measured_on)}</div></div>
+            ${rows || '<div class="meta-row"><span>只有報告照片，沒有輸入數字</span></div>'}
+            ${r.note ? `<div class="note-line">${esc(r.note)}</div>` : ""}
+            ${r.has_image ? `<div class="btns"><button class="btn-sm" onclick="openFile(${r.id}, 'photo')">看報告照片</button><button class="btn-sm" onclick="openFile(${r.id}, 'pdf')">下載 PDF</button></div>` : ""}
+        </div>`;
+    }
+
+    function render() {
+        const content = document.getElementById("content");
+        if (!records.length) {
+            content.innerHTML = `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></div>還沒有體測紀錄<br>下次上課可以請教練幫你量 InBody</div>`;
+            return;
+        }
+        const latest = records[0];
+        content.innerHTML = `
+        <div class="card">
+            <div class="card-title-row"><div class="card-title">最近一次　${esc(latest.measured_on)}</div></div>
+            <div class="stat-grid">${["weight", "skeletal_muscle", "body_fat_pct", "bmi"].map((k) => statBox(k, 0)).join("")}</div>
+        </div>
+        <div class="card">
+            <div class="card-title">變化趨勢</div>
+            <div class="tabs">${TREND.map((k) => `<button class="${k === trendKey ? "on" : ""}" onclick="setTrend('${k}')">${fieldOf(k).label}</button>`).join("")}</div>
+            ${chart(trendKey)}
+        </div>
+        <div class="section-title">歷次紀錄</div>
+        ${records.map(recordCard).join("")}
+        <p class="hint" style="text-align:center;">體測資料只有你本人與你的教練、櫃台看得到</p>`;
+    }
+
+    function setTrend(key) { trendKey = key; render(); }
+
+    async function openFile(id, kind) {
+        try {
+            const r = await apiFetch(`/api/liff/inbody/${id}/links`, DEV_LINE_USER_ID, { method: "POST", body: "{}" });
+            if (!r) return;
+            const url = location.origin + (kind === "pdf" ? r.pdf_url : r.photo_url);
+            if (LIFF_ID && liff.isInClient()) liff.openWindow({ url, external: true });
+            else window.open(url, "_blank") || (location.href = url);
+        } catch (err) {
+            document.getElementById("message").innerHTML = `<div class="error-box">開啟失敗：${esc(err.message)}</div>`;
+        }
+    }
+
+    async function main() {
+        try {
+            const list = await apiFetch("/api/liff/inbody/mine", DEV_LINE_USER_ID);
+            if (!list) return;
+            records = list;
+            render();
+        } catch (err) {
+            document.getElementById("content").innerHTML = `<div class="error-box">載入失敗：${esc(err.message)}</div>`;
+        }
+    }
+    main();
+</script>
+</body>
+</html>

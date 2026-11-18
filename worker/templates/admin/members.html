@@ -83,7 +83,7 @@
                 <span style="color:var(--muted);">未設定</span>
                 {% endif %}
             </td>
-            <td>{% if m.line_user_id %}◆ 已綁定{% else %}◇ 未綁定{% endif %}</td>
+            <td>{% if m.line_user_id %}<span class="pill ok">已綁定</span>{% else %}<span class="pill idle">未綁定</span>{% endif %}</td>
             <td>
                 {% if m.kind != "venue_student" %}<button onclick="issueBindingCode({{ m.id }})" class="btn-sm">產生綁定碼</button>{% else %}<span style="color:var(--muted);font-size:13px;">場租學生不綁定</span>{% endif %}
                 {% if m.line_user_id %}<button onclick="unbindLine('/admin/members/{{ m.id }}/unbind', '{{ m.name }}')" class="btn-sm danger">解除綁定</button>{% endif %}

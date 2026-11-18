@@ -1,0 +1,84 @@
+{% extends "admin/base.html" %}
+{% block title %}InBody 體測 - Ultra Fitness 後台{% endblock %}
+{% block content %}
+<style>
+    .ib-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+    @media (max-width: 860px) { .ib-grid { grid-template-columns: 1fr; } }
+    .ib-photo { width: 100%; max-height: 520px; object-fit: contain; border: 3px solid var(--ink); border-radius: 14px; background: #fff; display: none; }
+    .ib-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 560px) { .ib-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .ib-fields label small { color: var(--muted); font-weight: 500; }
+    .ib-fields input.ai { background: var(--accent-soft); }
+    .chosen { display: none; align-items: center; gap: 10px; padding: 8px 14px; border: 2.5px solid var(--ink); border-radius: 999px; background: var(--accent-soft); font-weight: 800; margin-bottom: 12px; }
+    .sug { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+    .sug button { text-align: left; background: #fff; border: 2px solid var(--ink); border-radius: 10px; padding: 8px 12px; font: inherit; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
+    .sug button:hover { background: var(--accent-soft); }
+    .sug small { color: var(--muted); }
+    .thumb { width: 44px; height: 44px; object-fit: cover; border: 2px solid var(--ink); border-radius: 8px; vertical-align: middle; }
+</style>
+
+<h1 class="page-title">InBody 體測</h1>
+<p class="page-hint">
+    幫學員量完 InBody，用手機拍下報告上傳；{% if ai_enabled %}系統會先自動讀出數字，你核對後再儲存。{% else %}目前請照報告手動輸入數字（想要自動讀取，請店長設定 ANTHROPIC_API_KEY）。{% endif %}
+    學員在 LINE 的「InBody 體測紀錄」只能看到自己的數字、趨勢圖，並可下載報告 PDF。{% if is_coach %}你只能處理自己帶的學員。{% endif %}
+</p>
+
+<div id="ib-msg" class="msg"></div>
+
+<div class="ib-grid">
+    <div class="panel">
+        <h2>1. 選學員與照片</h2>
+        <div id="chosen" class="chosen"><span id="chosen-name"></span><button class="btn-sm" onclick="clearStudent()">換人</button></div>
+        <div id="pick">
+            <label for="q">學員</label>
+            <input type="text" id="q" placeholder="輸入姓名或會員編號" autocomplete="off">
+            <div class="sug" id="sug"></div>
+        </div>
+        <div class="form-row" style="margin-top:14px;">
+            <div><label for="f-date">測量日期</label><input type="date" id="f-date" value="{{ today }}"></div>
+        </div>
+        <label for="f-photo">InBody 報告照片</label>
+        <input type="file" id="f-photo" accept="image/*" capture="environment" style="margin-bottom:12px;">
+        <p class="hint">手機會直接開相機。請拍清楚、不要反光，整張報告都要拍進去。</p>
+        <img id="preview" class="ib-photo" alt="報告照片預覽">
+    </div>
+
+    <div class="panel">
+        <h2>2. 核對數字</h2>
+        <p class="hint" id="ai-status">{% if ai_enabled %}選好照片後會自動讀取，橘色底的格子是自動讀出來的，請對照照片確認。{% else %}請照報告輸入，沒有的欄位留空。{% endif %}</p>
+        <div class="ib-fields">
+            {% for f in fields %}
+            <div><label for="v-{{ f.key }}">{{ f.label }} <small>{{ f.unit }}</small></label><input type="number" step="any" inputmode="decimal" id="v-{{ f.key }}" data-key="{{ f.key }}"></div>
+            {% endfor %}
+        </div>
+        <label for="f-note" style="margin-top:14px;">備註（學員看得到）</label>
+        <textarea id="f-note" rows="2" placeholder="例如：本月目標、教練叮嚀"></textarea>
+        <button class="primary" id="save-btn" onclick="save()">儲存</button>
+    </div>
+</div>
+
+<div class="panel">
+    <h2>最近上傳</h2>
+    {% if records %}
+    <table>
+        <tr><th>日期</th><th>學員</th><th>體重</th><th>骨骼肌</th><th>體脂率</th><th>照片</th><th></th></tr>
+        {% for r in records %}
+        <tr>
+            <td>{{ r.measured_on }}</td>
+            <td>{{ r.name }}<span style="color:var(--muted); font-size:12px;">　{{ r.member_no }}</span></td>
+            <td>{{ r.weight if r.weight is number else '-' }}</td>
+            <td>{{ r.skeletal_muscle if r.skeletal_muscle is number else '-' }}</td>
+            <td>{{ r.body_fat_pct if r.body_fat_pct is number else '-' }}</td>
+            <td>{% if r.has_image %}<a href="/admin/inbody/image/{{ r.id }}" target="_blank"><img class="thumb" src="/admin/inbody/image/{{ r.id }}" alt="報告"></a>{% else %}-{% endif %}</td>
+            <td><button class="btn-sm danger" onclick="removeRecord({{ r.id }})">刪除</button></td>
+        </tr>
+        {% endfor %}
+    </table>
+    {% else %}
+    <div class="empty">還沒有上傳紀錄</div>
+    {% endif %}
+</div>
+
+<script>window.IB_FIELDS = {{ field_keys|tojson }};</script>
+<script src="/static/inbody-admin.js"></script>
+{% endblock %}

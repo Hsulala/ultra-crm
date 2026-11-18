@@ -42,7 +42,7 @@
             if (!records) return;
 
             if (records.length === 0) {
-                content.innerHTML = `<div class="empty-state"><div class="mark">◆</div>目前沒有上課記錄</div>`;
+                content.innerHTML = `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2h6v4H9z M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2 M9 14l2 2 4-4"/></svg></div>目前沒有上課記錄</div>`;
                 return;
             }
             content.innerHTML = records.map(renderRecord).join("");

@@ -37,7 +37,7 @@
                 {% set c = shift_status[shift] %}
                 <div class="wb-shift {% if c %}done{% elif shift == current_shift %}now{% endif %}">
                     <div class="n">{{ SHIFT_LABELS[shift] }}</div>
-                    <div class="s">{% if c %}◆ 已結帳{% elif shift == current_shift %}▸ 目前班次，尚未結帳{% else %}◇ 尚未結帳{% endif %}</div>
+                    <div class="s">{% if c %}<span class="pill ok">已結帳</span>{% elif shift == current_shift %}▸ 目前班次，尚未結帳{% else %}<span class="pill idle">尚未結帳</span>{% endif %}</div>
                 </div>
                 {% endfor %}
             </div>

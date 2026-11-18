@@ -65,7 +65,7 @@
                 method: "POST",
                 body: JSON.stringify({ contract_id: contractId, class_date: classDate, content_summary: content }),
             });
-            showMessage(`<div class="success-toast">◆ 已成功記錄課程內容</div>`);
+            showMessage(`<div class="success-toast">✓ 已成功記錄課程內容</div>`);
             card.querySelector(".content-input").value = "";
         } catch (err) {
             showMessage(`<div class="error-box">送出失敗：${err.message}</div>`);
@@ -82,7 +82,7 @@
             if (!contracts) return;
 
             if (contracts.length === 0) {
-                content.innerHTML = `<div class="empty-state"><div class="mark">◆</div>目前沒有名下進行中的合約</div>`;
+                content.innerHTML = `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8 M10 9H8"/></svg></div>目前沒有名下進行中的合約</div>`;
                 return;
             }
             content.innerHTML = contracts.map(renderCard).join("");
