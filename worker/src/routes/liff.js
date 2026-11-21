@@ -5,7 +5,7 @@ import { HttpError, fail, parseBody, queryParam, readJson } from '../lib/http.js
 import { replyMessages, verifySignature } from '../lib/line.js';
 import { CONTACT_KEYWORD, contactFlex } from '../lib/contact.js';
 import { taipeiToday } from '../lib/time.js';
-import { bookNextWeek, bookingOut, bookingsForCoach, contractUnitCount, createRecurringBookings, createVenueBooking, venueBookingOut } from '../services/bookings.js';
+import { bookNextWeek, bookingOut, cancelBooking, rescheduleBooking, bookingsForCoach, contractUnitCount, createRecurringBookings, createVenueBooking, venueBookingOut } from '../services/bookings.js';
 import { availableSlots, getPattern, monthAvailability, setPattern } from '../services/availability.js';
 import { activeContractsForCoach, contractsForMember, membersForContract, membersForContracts } from '../services/contracts.js';
 import { cardToken, membershipActive, visitSummary } from '../services/checkins.js';
@@ -91,9 +91,12 @@ liff.get('/class-records/active-contracts', async (c) => {
   const rows = (await activeContractsForCoach(db, coach.id)).filter((x) => x.total_sessions > x.used_sessions);
   const members = await membersForContracts(db, rows.map((x) => x.id));
   rows.sort((a, b) => (b.purchase_date || '').localeCompare(a.purchase_date || '') || b.id - a.id);
+  // 約課頁用：已經約了但還沒上的堂數（避免約超過剩餘堂數）、這位教練最近一次幫這份合約約的上課日（排「最近約過」）
+  const stats = new Map((await db.all("SELECT contract_id, sum(CASE WHEN status = 'booked' AND slot_date >= ?1 THEN 1 ELSE 0 END) AS upcoming, max(slot_date) AS last_date FROM bookings WHERE coach_id = ?2 AND status <> 'cancelled' GROUP BY contract_id", taipeiToday(), coach.id)).map((r) => [r.contract_id, r]));
   return c.json(rows.map((x) => ({
     contract_id: x.id, contract_no: x.contract_no, course_type: x.course_type, purchase_date: x.purchase_date,
     student_names: (members.get(x.id) ?? []).map((m) => m.name), remaining_sessions: x.total_sessions - x.used_sessions,
+    upcoming_booked: Number(stats.get(x.id)?.upcoming ?? 0), last_booked_date: stats.get(x.id)?.last_date ?? null,
   })));
 });
 
@@ -248,6 +251,26 @@ liff.post('/bookings/:id/next', async (c) => {
   if (!Number.isInteger(id)) fail(404, '找不到這筆預約');
   const { booking, already } = await bookNextWeek(c.get('db'), { bookingId: id, coachId: coach.id, createdById: coach.id });
   return c.json({ ...bookingOut(booking), already });
+});
+
+// 教練在 LINE 取消自己的預約（還沒簽到的才行；簽到過的請先改回「未簽」）
+liff.post('/bookings/:id/cancel', async (c) => {
+  const coach = await requireMemberRole(c, 'coach');
+  const db = c.get('db');
+  const id = Number(c.req.param('id'));
+  const b = Number.isInteger(id) ? await db.first('SELECT * FROM bookings WHERE id = ?', id) : null;
+  if (!b) fail(404, '找不到這筆預約');
+  if (b.coach_id !== coach.id) fail(403, '只能取消自己的預約');
+  return c.json(bookingOut(await cancelBooking(db, id)));
+});
+
+// 改期：同一位學員、同一位教練、換日期或時段。新時段約得成才取消舊的，約不成舊的原封不動
+liff.post('/bookings/:id/reschedule', async (c) => {
+  const coach = await requireMemberRole(c, 'coach');
+  const p = parseBody(await readJson(c), { slot_date: 'date', slot_start_time: 'time' });
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id)) fail(404, '找不到這筆預約');
+  return c.json(bookingOut(await rescheduleBooking(c.get('db'), { bookingId: id, coachId: coach.id, slotDate: p.slot_date, slotTime: p.slot_start_time, createdById: coach.id })));
 });
 
 liff.post('/schedule/unavailability', async (c) => {

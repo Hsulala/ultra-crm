@@ -112,6 +112,18 @@ export async function bookNextWeek(db, { bookingId, coachId, createdById = null 
   return { booking, already: false };
 }
 
+/** 改期：新時段約得成才取消舊的（約不成就丟錯、舊的不動）。只能改還沒簽到的、而且只能改自己的 */
+export async function rescheduleBooking(db, { bookingId, coachId, slotDate, slotTime, createdById = null }) {
+  const b = await db.first('SELECT * FROM bookings WHERE id = ?', bookingId);
+  if (!b) throw new BookingError('找不到這筆預約', 404);
+  if (b.coach_id !== coachId) throw new BookingError('只能改自己的預約', 403);
+  if (b.status !== 'booked') throw new BookingError('只有還沒簽到的預約可以改期');
+  if (b.slot_date === slotDate && b.slot_start_time === slotTime) throw new BookingError('新時段跟原本一樣');
+  const next = await createBooking(db, { contractId: b.contract_id, slotDate, slotTime, area: b.area, coachId: b.coach_id, createdById });
+  await cancelBooking(db, b.id);
+  return next;
+}
+
 export async function cancelBooking(db, id) {
   // 已簽到（扣過堂）的不能直接取消，要先請教練改回「未簽」，堂數才會退回去
   const row = await db.first("UPDATE bookings SET status = 'cancelled', updated_at = strftime('%Y-%m-%dT%H:%M:%f000Z','now') WHERE id = ? AND status IN ('booked', 'no_show') RETURNING *", id);

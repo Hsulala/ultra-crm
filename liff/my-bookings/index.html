@@ -8,6 +8,14 @@
 <title>我的預約</title>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <link rel="stylesheet" href="../shared.css">
+<style>
+    .row-wrap { padding: 8px 0; border-top: 1px dashed var(--rule); }
+    .row-wrap:first-child { border-top: 0; }
+    .row-wrap .booking-row { border-top: 0; padding: 0; }
+    .row-actions { display: flex; gap: 8px; margin-top: 8px; }
+    .row-actions button, .row-actions a { font: inherit; font-size: 13px; font-weight: 700; border: 2px solid var(--ink); border-radius: 999px; background: #fff; padding: 4px 14px; cursor: pointer; color: var(--ink); text-decoration: none; }
+    .row-actions .danger { color: var(--danger); }
+</style>
 </head>
 <body>
 <div class="page">
@@ -16,6 +24,7 @@
         <h1>我的預約</h1>
         <p>今天起已排定的課與體驗課，依日期排列</p>
     </div>
+    <div id="message"></div>
     <div id="content"><div class="loading">載入中...</div></div>
 </div>
 
@@ -33,12 +42,25 @@
         return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEK[d.getUTCDay()]}）${tag ? "　" + tag : ""}`;
     }
 
+    const esc = (x) => String(x ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    function msg(text, ok) { document.getElementById("message").innerHTML = text ? `<div class="${ok ? "success-toast" : "error-box"}">${esc(text)}</div>` : ""; }
+
+    async function cancelBooking(id, label) {
+        if (!confirm(`確定要取消這堂課嗎？\n${label}`)) return;
+        try {
+            await apiFetch(`/api/liff/bookings/${id}/cancel`, DEV_LINE_USER_ID, { method: "POST" });
+            msg("已取消：" + label, true);
+            await main();
+        } catch (err) { msg(err.message, false); }
+    }
+
     async function main() {
         const content = document.getElementById("content");
         try {
             const list = await apiFetch("/api/liff/bookings/mine", DEV_LINE_USER_ID);
             if (!list) return;
             const upcoming = list.filter((b) => b.slot_date >= today());
+            const canEdit = (await apiFetch("/api/liff/me", DEV_LINE_USER_ID))?.role === "coach"; // 只有教練看自己的預約才有「改期／取消」
             if (!upcoming.length) {
                 content.innerHTML = `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4 M16 2v4 M3 6h18v15H3z M3 10h18"/></svg></div>目前沒有排定的課</div>`;
                 return;
@@ -48,16 +70,22 @@
             content.innerHTML = [...byDay.entries()].map(([day, items]) => `
                 <div class="section-title">${dayLabel(day)}</div>
                 <div class="card">${items.map((b) => `
+                    <div class="row-wrap">
                     <div class="booking-row">
-                        <span>${b.kind === "trial" ? "【體驗】" : ""}${b.student_names.join("、") || "（未填學員）"}｜${AREA_NAMES[b.area] || b.area}${b.coach_name ? "｜" + b.coach_name : ""}</span>
+                        <span>${b.kind === "trial" ? "【體驗】" : ""}${esc(b.student_names.join("、") || "（未填學員）")}｜${AREA_NAMES[b.area] || b.area}${b.coach_name ? "｜" + esc(b.coach_name) : ""}</span>
                         <b>${b.slot_start_time.slice(0, 5)}</b>
+                    </div>
+                    ${b.kind === "booking" && canEdit ? `<div class="row-actions"><a href="../booking/?reschedule=${b.id}">改期</a><button class="danger" data-cancel="${b.id}" data-label="${esc(b.student_names.join("、"))} ${b.slot_date.slice(5)} ${b.slot_start_time.slice(0, 5)}">取消</button></div>` : ""}
                     </div>`).join("")}
                 </div>`).join("");
+            content.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", () => cancelBooking(Number(b.dataset.cancel), b.dataset.label)));
         } catch (err) {
             content.innerHTML = `<div class="error-box">載入失敗：${err.message}</div>`;
         }
     }
 
+    const moved = new URLSearchParams(location.search).get("moved");
+    if (moved) msg("已改期：" + moved, true);
     main();
 </script>
 </body>

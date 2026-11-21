@@ -8,17 +8,41 @@
 <title>教練預約</title>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <link rel="stylesheet" href="../shared.css">
+<style>
+    .search { width: 100%; padding: 10px 14px; border: 2px solid var(--ink); border-radius: 10px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); margin-bottom: 10px; }
+    .pick-list { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; margin-bottom: 4px; }
+    .pick { text-align: left; background: #fff; border: 2px solid var(--ink); border-radius: 12px; padding: 10px 12px; font: inherit; font-size: 15px; cursor: pointer; }
+    .pick:active { background: var(--accent-soft); }
+    .pick .sub, .chosen .sub { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 2px; }
+    .pick .tag { font-size: 11px; font-weight: 800; color: var(--accent); margin-left: 6px; }
+    .chosen { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--accent-soft); border: 2px solid var(--ink); border-radius: 12px; padding: 10px 12px; font-weight: 800; }
+    .chosen button { font: inherit; font-size: 13px; font-weight: 700; border: 2px solid var(--ink); border-radius: 999px; background: #fff; padding: 4px 12px; cursor: pointer; }
+    .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 8px; }
+    .chip { flex: 0 0 auto; min-width: 58px; text-align: center; background: #fff; border: 2px solid var(--ink); border-radius: 12px; padding: 6px 8px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; line-height: 1.3; }
+    .chip small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
+    .chip.on { background: var(--accent); color: #fff; }
+    .chip.on small { color: #fff; }
+    .slots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+    .slot { background: #fff; border: 2px solid var(--ink); border-radius: 10px; padding: 10px 0; font: inherit; font-size: 15px; font-weight: 800; cursor: pointer; }
+    .slot.on { background: var(--accent); color: #fff; }
+    .hint { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 12px; }
+    .warn { font-size: 13px; color: var(--danger); font-weight: 700; margin: -6px 0 12px; }
+    .banner { background: var(--accent-soft); border: 2px solid var(--ink); border-radius: 12px; padding: 10px 14px; font-weight: 700; margin-bottom: 14px; }
+    .banner a { color: var(--accent); }
+    .you { color: var(--accent); }
+</style>
 </head>
 <body>
 <div class="page">
     <div class="header">
         <span class="eyebrow">BOOKING</span>
-        <h1>教練預約</h1>
-        <p>幫名下學員預約上課時段</p>
+        <h1 id="title">教練預約</h1>
+        <p id="sub">幫名下學員預約上課時段</p>
     </div>
 
     <div id="message"></div>
     <div id="content"><div class="loading">載入中...</div></div>
+    <div id="daySchedule"></div>
     <div id="upcoming"></div>
 </div>
 
@@ -26,90 +50,194 @@
 <script>
     const DEV_LINE_USER_ID = "dev-coach-dk";
     const AREA_NAMES = { strength: "重訓", pilates: "皮拉提斯" };
+    const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
+    const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const params = new URLSearchParams(location.search);
+    const RESCHEDULE_ID = Number(params.get("reschedule")) || null; // 從「我的預約」按「改期」進來
+
     let me = null;
     let contracts = [];
+    let mine = [];            // 我所有已排的預約（含體驗課），拿來顯示「這天已排的課」
+    let chosen = null;        // 選到的合約
+    let date = null;
+    let time = "";
+    let moving = null;        // 改期模式：要改的那筆預約
 
-    function showMessage(html) { document.getElementById("message").innerHTML = html; }
-    function today() {
-        const d = new Date(Date.now() + 8 * 3600 * 1000); // 台北日期
-        return d.toISOString().slice(0, 10);
+    function showMessage(html) { document.getElementById("message").innerHTML = html; window.scrollTo({ top: 0, behavior: "smooth" }); }
+    function today() { return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10); }
+    function addDays(iso, n) { return new Date(Date.parse(iso + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10); }
+    function dayLabel(iso) { const d = new Date(iso + "T00:00:00Z"); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEK[d.getUTCDay()]}）`; }
+    const names = (c) => c.student_names.join("、") || "（未填學員）";
+
+    // ---------- 學員選擇 ----------
+    function contractInfo(c) {
+        const left = c.remaining_sessions - c.upcoming_booked;
+        return `${AREA_NAMES[c.course_type] || c.course_type}｜剩 ${c.remaining_sessions} 堂，已約 ${c.upcoming_booked} 堂未上｜#${esc(c.contract_no)}${left <= 0 ? "｜⚠ 已約滿" : ""}`;
     }
 
+    function renderPicker() {
+        const box = document.getElementById("picker");
+        if (chosen) {
+            box.innerHTML = `<div class="chosen"><div>${esc(names(chosen))}<span class="sub">${contractInfo(chosen)}</span></div><button id="rechoose">重選</button></div>`;
+            document.getElementById("rechoose").addEventListener("click", () => { chosen = null; time = ""; renderPicker(); renderSlotArea(); });
+            return;
+        }
+        box.innerHTML = `<input class="search" id="q" type="search" placeholder="輸入學員姓名或合約號搜尋" autocomplete="off"><div class="pick-list" id="pickList"></div>`;
+        document.getElementById("q").addEventListener("input", renderPickList);
+        renderPickList();
+    }
+
+    function renderPickList() {
+        const q = (document.getElementById("q").value || "").trim().toLowerCase();
+        let list = contracts.filter((c) => !q || names(c).toLowerCase().includes(q) || String(c.contract_no).toLowerCase().includes(q));
+        // 沒搜尋時：最近約過的排前面（有最近約課日），其餘維持原本順序（新合約在前）
+        if (!q) list = [...list].sort((a, b) => (b.last_booked_date || "").localeCompare(a.last_booked_date || ""));
+        const shown = list.slice(0, 30);
+        document.getElementById("pickList").innerHTML = shown.length
+            ? shown.map((c) => `<button class="pick" data-id="${c.contract_id}">${esc(names(c))}${!q && c.last_booked_date ? `<span class="tag">最近約過</span>` : ""}<span class="sub">${contractInfo(c)}</span></button>`).join("")
+                + (list.length > shown.length ? `<div class="hint">還有 ${list.length - shown.length} 位，請輸入姓名縮小範圍</div>` : "")
+            : `<div class="hint">找不到符合的學員（只列還有剩餘堂數的合約）</div>`;
+        document.querySelectorAll(".pick").forEach((b) => b.addEventListener("click", () => {
+            chosen = contracts.find((c) => c.contract_id === Number(b.dataset.id));
+            renderPicker(); renderSlotArea();
+        }));
+    }
+
+    // ---------- 日期與時段 ----------
     function renderForm() {
-        const options = contracts.map((c) =>
-            `<option value="${c.contract_id}">${c.student_names.join("、") || "（未填學員）"}｜${AREA_NAMES[c.course_type] || c.course_type}｜剩 ${c.remaining_sessions} 堂｜#${c.contract_no}</option>`).join("");
+        date = today();
         document.getElementById("content").innerHTML = `
-        <div class="card">
-            <label for="contract">學員合約</label>
-            <select id="contract"><option value="">-- 請選擇學員 --</option>${options}</select>
-            <label for="date">日期</label>
-            <input type="date" id="date" value="${today()}" min="${today()}">
-            <label for="time">時段（只列出你有班、而且還沒被約走的時段）</label>
-            <select id="time"><option value="">載入中...</option></select>
-            <label for="repeat">重複</label>
-            <select id="repeat">${[1, 2, 3, 4, 6, 8, 12].map((n) => `<option value="${n}">${n === 1 ? "只約這一次" : `每週同一時間，共 ${n} 週`}</option>`).join("")}</select>
-            <button class="primary" id="submit">送出預約</button>
-        </div>`;
+        ${moving ? `<div class="banner">改期：<b>${esc(moving.names)}</b>　原本 ${dayLabel(moving.slot_date)} ${moving.slot_start_time.slice(0, 5)}<br><a href="../my-bookings/">← 回我的預約</a></div>` : ""}
+        <div class="card" ${moving ? "hidden" : ""}>
+            <label>學員</label>
+            <div id="picker"></div>
+        </div>
+        <div class="card" id="slotCard"></div>`;
+        if (!moving) renderPicker();
+        renderSlotArea();
+    }
+
+    function renderSlotArea() {
+        const card = document.getElementById("slotCard");
+        if (!moving && !chosen) {
+            card.innerHTML = `<div class="hint" style="margin:0">先選學員，再選日期與時段</div>`;
+            renderDaySchedule();
+            return;
+        }
+        const t = today();
+        const chips = Array.from({ length: 7 }, (_, i) => addDays(t, i)).map((d) => `<button class="chip ${d === date ? "on" : ""}" data-d="${d}">${d === t ? "今天" : d === addDays(t, 1) ? "明天" : dayLabel(d).split("（")[0]}<small>週${WEEK[new Date(d + "T00:00:00Z").getUTCDay()]}</small></button>`).join("");
+        const left = chosen ? chosen.remaining_sessions : 99;
+        const repeatOpts = [1, 2, 3, 4, 6, 8, 12].filter((n) => n === 1 || n <= left)
+            .map((n) => `<option value="${n}">${n === 1 ? "只約這一次" : `每週同一時間，共 ${n} 週`}</option>`).join("");
+        card.innerHTML = `
+            <label>日期</label>
+            <div class="chips" id="chips">${chips}</div>
+            <input type="date" id="date" value="${date}" min="${t}">
+            <label>時段　<span class="hint" style="display:inline;margin:0">只列出你有班、而且還沒被約走的時段</span></label>
+            <div id="slots" class="slots"></div>
+            ${moving ? "" : `<label for="repeat">重複</label><select id="repeat">${repeatOpts}</select><div id="repeatHint"></div>`}
+            <button class="primary" id="submit">${moving ? "確認改期" : "送出預約"}</button>`;
         document.getElementById("submit").addEventListener("click", submit);
-        document.getElementById("date").addEventListener("change", loadSlots);
-        document.getElementById("contract").addEventListener("change", loadSlots);
+        document.getElementById("date").addEventListener("change", (e) => { date = e.target.value; time = ""; renderSlotArea(); });
+        document.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => { date = b.dataset.d; time = ""; renderSlotArea(); }));
+        const rep = document.getElementById("repeat");
+        if (rep) rep.addEventListener("change", showRepeatHint);
         loadSlots();
+        renderDaySchedule();
+    }
+
+    function showRepeatHint() {
+        const rep = document.getElementById("repeat");
+        if (!rep || !chosen) return;
+        const n = Number(rep.value);
+        const left = chosen.remaining_sessions - chosen.upcoming_booked;
+        const lastDate = addDays(date, (n - 1) * 7);
+        document.getElementById("repeatHint").innerHTML = n > 1
+            ? `<p class="hint">${dayLabel(date)} 起每週一堂，最後一堂 ${dayLabel(lastDate)}${n > left ? `</p><p class="warn">⚠ 這位學員剩 ${chosen.remaining_sessions} 堂、已約 ${chosen.upcoming_booked} 堂未上，再約 ${n} 堂會超過剩餘堂數` : ""}</p>`
+            : (left <= 0 ? `<p class="warn">⚠ 這位學員的剩餘堂數都已經約滿了</p>` : "");
     }
 
     let slotSeq = 0;
     async function loadSlots() {
-        const sel = document.getElementById("time");
-        const date = document.getElementById("date").value;
-        const contractId = document.getElementById("contract").value;
+        const box = document.getElementById("slots");
+        if (!box) return;
         const seq = ++slotSeq;
-        if (!date) { sel.innerHTML = `<option value="">請先選日期</option>`; return; }
-        sel.innerHTML = `<option value="">載入中...</option>`;
+        box.innerHTML = `<div class="hint" style="grid-column:1/-1">載入中...</div>`;
         try {
-            const r = await apiFetch(`/api/liff/bookings/available-slots?date=${date}${contractId ? `&contract_id=${contractId}` : ""}`, DEV_LINE_USER_ID);
+            const cid = moving ? moving.contract_id : chosen.contract_id;
+            const r = await apiFetch(`/api/liff/bookings/available-slots?date=${date}&contract_id=${cid}`, DEV_LINE_USER_ID);
             if (!r || seq !== slotSeq) return;
-            sel.innerHTML = r.slots.length
-                ? r.slots.map((t) => `<option value="${t}">${t}</option>`).join("")
-                : `<option value="">${r.restricted && !r.shifts.length ? "這天沒有你的班" : "這天沒有空的時段"}</option>`;
+            const slots = moving && moving.slot_date === date ? r.slots.filter((s) => s !== moving.slot_start_time.slice(0, 5)) : r.slots;
+            box.innerHTML = slots.length
+                ? slots.map((s) => `<button class="slot ${s === time ? "on" : ""}" data-t="${s}">${s}</button>`).join("")
+                : `<div class="hint" style="grid-column:1/-1">${r.restricted && !r.shifts.length ? "這天沒有你的班" : "這天沒有空的時段"}</div>`;
+            box.querySelectorAll(".slot").forEach((b) => b.addEventListener("click", () => {
+                time = b.dataset.t;
+                box.querySelectorAll(".slot").forEach((x) => x.classList.toggle("on", x === b));
+            }));
+            showRepeatHint();
         } catch (err) {
-            if (seq === slotSeq) sel.innerHTML = `<option value="">載入失敗</option>`;
+            if (seq === slotSeq) box.innerHTML = `<div class="hint" style="grid-column:1/-1">載入失敗：${esc(err.message)}</div>`;
         }
     }
 
+    // 這天我已經排的課：選時段前先看一眼，避免跟別堂太擠
+    function renderDaySchedule() {
+        const box = document.getElementById("daySchedule");
+        if (!date || (!moving && !chosen)) { box.innerHTML = ""; return; }
+        const day = mine.filter((b) => b.slot_date === date && !(moving && b.kind === "booking" && b.id === moving.id));
+        box.innerHTML = `<div class="section-title">${dayLabel(date)} 我已排的課</div>` + (day.length
+            ? `<div class="card">${day.map((b) => `<div class="booking-row"><span>${b.kind === "trial" ? "【體驗】" : ""}${esc((b.student_names || []).join("、"))}｜${AREA_NAMES[b.area] || b.area}</span><b>${b.slot_start_time.slice(0, 5)}</b></div>`).join("")}</div>`
+            : `<div class="hint" style="margin:0 4px">這天還沒有排課</div>`);
+    }
+
+    // ---------- 送出 ----------
     async function submit() {
         const btn = document.getElementById("submit");
-        const contractId = parseInt(document.getElementById("contract").value, 10);
-        const c = contracts.find((x) => x.contract_id === contractId);
-        if (!c) { showMessage(`<div class="error-box">請先選擇學員</div>`); return; }
-        const body = { coach_id: me.id, contract_id: contractId, slot_date: document.getElementById("date").value, slot_start_time: document.getElementById("time").value, area: c.course_type, repeat_weeks: parseInt(document.getElementById("repeat").value, 10) };
-        if (!body.slot_start_time) { showMessage(`<div class="error-box">請選擇有空的時段</div>`); return; }
+        if (!time) { showMessage(`<div class="error-box">請選擇有空的時段</div>`); return; }
+        const label = btn.textContent;
         btn.disabled = true; btn.textContent = "送出中...";
         try {
+            if (moving) {
+                const r = await apiFetch(`/api/liff/bookings/${moving.id}/reschedule`, DEV_LINE_USER_ID, { method: "POST", body: JSON.stringify({ slot_date: date, slot_start_time: time }) });
+                if (!r) return;
+                location.href = "../my-bookings/?moved=" + encodeURIComponent(`${moving.names}　${dayLabel(r.slot_date)} ${r.slot_start_time.slice(0, 5)}`);
+                return;
+            }
+            const rep = parseInt(document.getElementById("repeat").value, 10);
+            const body = { coach_id: me.id, contract_id: chosen.contract_id, slot_date: date, slot_start_time: time, area: chosen.course_type, repeat_weeks: rep };
             const r = await apiFetch("/api/liff/bookings", DEV_LINE_USER_ID, { method: "POST", body: JSON.stringify(body) });
             if (!r) return;
             const made = r.created ? r.created.length : 1;
             const bad = r.conflicts || [];
-            showMessage(`<div class="success-toast">✓ 已預約：${c.student_names.join("、")}　${r.slot_date} ${r.slot_start_time.slice(0, 5)}${made > 1 ? `　共 ${made} 堂` : ""}</div>`
-                + (bad.length ? `<div class="error-box">這 ${bad.length} 週沒約成（其餘已建好）：<br>${bad.map((x) => `${x.slot_date.slice(5)}：${x.reason}`).join("<br>")}</div>` : ""));
-            loadUpcoming(); loadSlots();
+            const who = names(chosen);
+            showMessage(`<div class="success-toast">✓ 已預約：${esc(who)}　${dayLabel(r.slot_date)} ${r.slot_start_time.slice(0, 5)}${made > 1 ? `　共 ${made} 堂` : ""}</div>`
+                + (bad.length ? `<div class="error-box">這 ${bad.length} 週沒約成（其餘已建好）：<br>${bad.map((x) => `${esc(dayLabel(x.slot_date))}：${esc(x.reason)}`).join("<br>")}</div>` : ""));
+            time = "";
+            await Promise.all([refreshContracts(), refreshMine()]);
+            renderPicker(); renderSlotArea(); loadUpcoming();
         } catch (err) {
-            showMessage(`<div class="error-box">預約失敗：${err.message}</div>`);
+            showMessage(`<div class="error-box">${moving ? "改期" : "預約"}失敗：${esc(err.message)}</div>`);
+            loadSlots();
         } finally {
-            btn.disabled = false; btn.textContent = "送出預約";
+            const b = document.getElementById("submit");
+            if (b) { b.disabled = false; b.textContent = label; }
         }
     }
 
-    async function loadUpcoming() {
+    async function refreshContracts() {
+        contracts = (await apiFetch("/api/liff/class-records/active-contracts", DEV_LINE_USER_ID)) || contracts;
+        if (chosen) chosen = contracts.find((c) => c.contract_id === chosen.contract_id) || chosen;
+    }
+    async function refreshMine() { mine = (await apiFetch("/api/liff/bookings/mine", DEV_LINE_USER_ID)) || mine; }
+
+    function loadUpcoming() {
         const box = document.getElementById("upcoming");
-        try {
-            const list = (await apiFetch("/api/liff/bookings/mine", DEV_LINE_USER_ID)) || [];
-            const names = new Map(contracts.map((c) => [c.contract_id, c.student_names.join("、")]));
-            const upcoming = list.filter((b) => b.slot_date >= today());
-            box.innerHTML = `<div class="section-title">已排的預約</div>` + (upcoming.length
-                ? `<div class="card">${upcoming.map((b) => `<div class="booking-row"><span>${b.kind === "trial" ? "【體驗】" : ""}${(b.student_names || []).join("、") || names.get(b.contract_id) || "合約 #" + b.contract_id}｜${AREA_NAMES[b.area] || b.area}</span><b>${b.slot_date.slice(5)} ${b.slot_start_time.slice(0, 5)}</b></div>`).join("")}</div>`
-                : `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4 M16 2v4 M3 6h18v15H3z M3 10h18"/></svg></div>目前沒有預約</div>`);
-        } catch (err) {
-            box.innerHTML = `<div class="error-box">預約清單載入失敗：${err.message}</div>`;
-        }
+        if (moving) { box.innerHTML = ""; return; }
+        const upcoming = mine.filter((b) => b.slot_date >= today());
+        box.innerHTML = `<div class="section-title">已排的預約（取消／改期請到「我的預約」）</div>` + (upcoming.length
+            ? `<div class="card">${upcoming.slice(0, 15).map((b) => `<div class="booking-row"><span>${b.kind === "trial" ? "【體驗】" : ""}${esc((b.student_names || []).join("、") || "合約 #" + b.contract_id)}｜${AREA_NAMES[b.area] || b.area}</span><b>${b.slot_date.slice(5)} ${b.slot_start_time.slice(0, 5)}</b></div>`).join("")}${upcoming.length > 15 ? `<div class="hint" style="margin:8px 0 0">還有 ${upcoming.length - 15} 筆，請到「我的預約」查看</div>` : ""}</div>`
+            : `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4 M16 2v4 M3 6h18v15H3z M3 10h18"/></svg></div>目前沒有預約</div>`);
     }
 
     async function main() {
@@ -121,8 +249,16 @@
                 content.innerHTML = `<div class="error-box">這個功能限店內教練使用，請先完成教練綁定</div>`;
                 return;
             }
-            contracts = await apiFetch("/api/liff/class-records/active-contracts", DEV_LINE_USER_ID);
-            if (!contracts) return;
+            await Promise.all([refreshContracts(), refreshMine()]);
+            if (RESCHEDULE_ID) {
+                const b = mine.find((x) => x.kind === "booking" && x.id === RESCHEDULE_ID);
+                if (!b) { content.innerHTML = `<div class="error-box">找不到這筆預約（可能已取消或已簽到）<br><a href="../my-bookings/">回我的預約</a></div>`; return; }
+                moving = { ...b, names: (b.student_names || []).join("、") || "（未填學員）" };
+                document.getElementById("title").textContent = "改期";
+                document.getElementById("sub").textContent = "選新的日期與時段，約成功才會取消原本的";
+                renderForm();
+                return;
+            }
             if (!contracts.length) {
                 content.innerHTML = `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8 M10 9H8"/></svg></div>目前沒有還有剩餘堂數的合約</div>`;
                 return;
@@ -130,7 +266,7 @@
             renderForm();
             loadUpcoming();
         } catch (err) {
-            content.innerHTML = `<div class="error-box">載入失敗：${err.message}</div>`;
+            content.innerHTML = `<div class="error-box">載入失敗：${esc(err.message)}</div>`;
         }
     }
 

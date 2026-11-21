@@ -215,3 +215,56 @@ test('後台當日列印頁：班別、每堂課（時間、學員、課程、�
     assert.equal((await call('GET', '/admin/day/print?d=bogus')).status, 422);
   } finally { setClock(null); }
 });
+
+test('教練在 LINE 取消／改期自己的預約：只能動自己的、簽到過的不行、改期約不成舊的不動', async () => {
+  const { sql, liff } = setup();
+  setClock(() => NOON);
+  try {
+    const cancel = (id, line = 'line-nick') => liff(line, `/api/liff/bookings/${id}/cancel`, { method: 'POST' });
+    const move = (id, json, line = 'line-nick') => liff(line, `/api/liff/bookings/${id}/reschedule`, { method: 'POST', json });
+    const status = (id) => sql.prepare('SELECT status s FROM bookings WHERE id = ?').get(id).s;
+
+    // 改期：預約 1（10/27 10:00）→ 10/28 15:00，舊的取消、新的建好
+    const m = await move(1, { slot_date: '2026-10-28', slot_start_time: '15:00:00' });
+    assert.equal(m.status, 200);
+    assert.equal(m.data.slot_date, '2026-10-28');
+    assert.equal(m.data.contract_id, 1);
+    assert.equal(status(1), 'cancelled');
+    // 改期撞到（預約 2 在 10/27 11:00；把新預約挪過去）→ 失敗、新預約原封不動
+    const clash = await move(m.data.id, { slot_date: '2026-10-27', slot_start_time: '11:00:00' });
+    assert.equal(clash.status, 400);
+    assert.match(clash.data.detail, /已經有其他預約/);
+    assert.equal(status(m.data.id), 'booked');
+    assert.equal((await move(m.data.id, { slot_date: '2026-10-28', slot_start_time: '15:00:00' })).status, 400); // 跟原本一樣
+    assert.equal((await move(m.data.id, { slot_date: '2026-10-29', slot_start_time: '15:00:00' }, 'line-yoko')).status, 403);
+    assert.equal((await move(m.data.id, { slot_date: '2026-10-29', slot_start_time: '15:00:00' }, 'line-3')).status, 403);
+    assert.equal((await move(999, { slot_date: '2026-10-29', slot_start_time: '15:00:00' })).status, 404);
+
+    // 取消：別人的不行、已簽到的不行
+    assert.equal((await cancel(2, 'line-yoko')).status, 403);
+    assert.equal((await cancel(2, 'line-3')).status, 403);
+    sql.exec("UPDATE bookings SET status = 'completed' WHERE id = 2");
+    const done = await cancel(2);
+    assert.equal(done.status, 400);
+    assert.match(done.data.detail, /已經簽到/);
+    assert.equal((await move(2, { slot_date: '2026-10-30', slot_start_time: '10:00:00' })).status, 400);
+    sql.exec("UPDATE bookings SET status = 'booked' WHERE id = 2");
+    assert.equal((await cancel(2)).status, 200);
+    assert.equal(status(2), 'cancelled');
+    assert.equal((await cancel(999)).status, 404);
+  } finally { setClock(null); }
+});
+
+test('約課頁的合約清單帶「已約未上堂數」與最近約課日', async () => {
+  const { liff } = setup();
+  setClock(() => NOON);
+  try {
+    const list = (await liff('line-nick', '/api/liff/class-records/active-contracts')).data;
+    const c1 = list.find((x) => x.contract_id === 1);
+    assert.equal(c1.upcoming_booked, 2); // 10/27 兩筆，今天（10/27）起算
+    assert.equal(c1.last_booked_date, '2026-10-27');
+    assert.equal(c1.remaining_sessions, 3);
+    await liff('line-nick', '/api/liff/bookings/1/cancel', { method: 'POST' });
+    assert.equal((await liff('line-nick', '/api/liff/class-records/active-contracts')).data.find((x) => x.contract_id === 1).upcoming_booked, 1);
+  } finally { setClock(null); }
+});
