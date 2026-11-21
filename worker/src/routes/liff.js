@@ -5,7 +5,8 @@ import { fail, parseBody, queryParam, readJson } from '../lib/http.js';
 import { replyMessages, verifySignature } from '../lib/line.js';
 import { CONTACT_KEYWORD, contactFlex } from '../lib/contact.js';
 import { taipeiToday } from '../lib/time.js';
-import { bookingOut, bookingsForCoach, createBooking, createVenueBooking, venueBookingOut } from '../services/bookings.js';
+import { bookNextWeek, bookingOut, bookingsForCoach, contractUnitCount, createRecurringBookings, createVenueBooking, venueBookingOut } from '../services/bookings.js';
+import { availableSlots, getPattern, monthAvailability, setPattern } from '../services/availability.js';
 import { activeContractsForCoach, contractsForMember, membersForContract, membersForContracts } from '../services/contracts.js';
 import { cardToken, membershipActive, visitSummary } from '../services/checkins.js';
 import { recordsOfMember } from '../services/inbody.js';
@@ -145,10 +146,33 @@ liff.get('/bookings/mine', async (c) => {
 liff.post('/bookings', async (c) => {
   const member = await currentMember(c);
   const db = c.get('db');
-  const p = parseBody(await readJson(c), { coach_id: 'int', contract_id: 'int', slot_date: 'date', slot_start_time: 'time', area: 'str' });
+  const p = parseBody(await readJson(c), { coach_id: 'int', contract_id: 'int', slot_date: 'date', slot_start_time: 'time', area: 'str', repeat_weeks: ['int', 1] });
   if (member.role === 'student' && !await db.first('SELECT 1 FROM contract_members WHERE contract_id = ? AND member_id = ?', p.contract_id, member.id)) fail(403, '這不是您的合約，無法約課');
-  const b = await createBooking(db, { coachId: p.coach_id, contractId: p.contract_id, slotDate: p.slot_date, slotTime: p.slot_start_time, area: p.area, createdById: member.id });
-  return c.json(bookingOut(b));
+  const { created, conflicts } = await createRecurringBookings(db, { weeks: p.repeat_weeks, contractId: p.contract_id, slotDate: p.slot_date, slotTime: p.slot_start_time, area: p.area, createdById: member.id, coachId: p.coach_id });
+  // 單次約課維持原本的回傳格式；重複約課多附 created（建好的每一週）與 conflicts（撞到的日期與原因）
+  return c.json(p.repeat_weeks > 1 ? { ...bookingOut(created[0]), created: created.map(bookingOut), conflicts } : bookingOut(created[0]));
+});
+
+// 約課時只列有空的時段（教練有班、沒被占用；皮拉提斯名額夠）
+liff.get('/bookings/available-slots', async (c) => {
+  const coach = await requireMemberRole(c, 'coach');
+  const db = c.get('db');
+  const date = queryParam(c, 'date', 'date');
+  if (date === null) fail(422, [{ type: 'missing', loc: ['query', 'date'], msg: 'Field required', input: null }]);
+  const contractId = queryParam(c, 'contract_id', 'int', null);
+  const contract = contractId ? await db.first('SELECT id, course_type FROM contracts WHERE id = ?', contractId) : null;
+  const area = queryParam(c, 'area', 'str', null) ?? contract?.course_type ?? 'strength';
+  const units = contract && area === 'pilates' ? await contractUnitCount(db, contract.id) : 1;
+  return c.json(await availableSlots(db, { coachId: coach.id, date, area, units }));
+});
+
+// 簽到後「約下一堂」：同一位學生、下週同一時段
+liff.post('/bookings/:id/next', async (c) => {
+  const coach = await requireMemberRole(c, 'coach');
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id)) fail(404, '找不到這筆預約');
+  const { booking, already } = await bookNextWeek(c.get('db'), { bookingId: id, coachId: coach.id, createdById: coach.id });
+  return c.json({ ...bookingOut(booking), already });
 });
 
 liff.post('/schedule/unavailability', async (c) => {
@@ -164,6 +188,30 @@ liff.post('/schedule/unavailability', async (c) => {
   });
   const count = await submitUnavailability(c.get('db'), { coachId: coach.id, targetMonth: head.target_month, entries });
   return c.json({ status: 'success', count });
+});
+
+// 教練排班頁：固定班型、這個月的例外、這個月每天可上的班、店長發布的班表（含教練姓名）
+liff.get('/schedule/mine', async (c) => {
+  const coach = await requireMemberRole(c, 'coach');
+  const db = c.get('db');
+  const year = queryParam(c, 'year', 'int'); const month = queryParam(c, 'month', 'int');
+  if (year === null || month === null) fail(422, [['year', year], ['month', month]].filter(([, v]) => v === null).map(([k]) => ({ type: 'missing', loc: ['query', k], msg: 'Field required', input: null })));
+  if (month < 1 || month > 12) fail(422, [{ type: 'value_error', loc: ['query', 'month'], msg: 'month 必須是 1～12' }]);
+  const avail = await monthAvailability(db, coach.id, year, month);
+  const names = new Map((await db.all("SELECT id, name FROM members WHERE role = 'coach'")).map((m) => [m.id, m.name]));
+  const published = (await publishedSchedule(db, year, month)).filter((s) => s.coach_id != null).map((s) => ({ ...scheduleOut(s), coach_name: names.get(s.coach_id) ?? '?', mine: s.coach_id === coach.id }));
+  return c.json({ coach_id: coach.id, coach_name: coach.name, ...avail, published });
+});
+liff.get('/schedule/pattern', async (c) => {
+  const coach = await requireMemberRole(c, 'coach');
+  return c.json(await getPattern(c.get('db'), coach.id));
+});
+liff.put('/schedule/pattern', async (c) => {
+  const coach = await requireMemberRole(c, 'coach');
+  const body = await readJson(c);
+  if (!Array.isArray(body?.entries)) fail(422, [{ type: 'list_type', loc: ['body', 'entries'], msg: 'Input should be a valid list' }]);
+  const entries = body.entries.map((e) => parseBody(e, { weekday: 'int', shift: 'str' }));
+  return c.json({ status: 'success', count: await setPattern(c.get('db'), coach.id, entries) });
 });
 
 liff.get('/schedule', async (c) => {

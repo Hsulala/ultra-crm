@@ -64,6 +64,7 @@
     <div class="panel-head">
         <h2 style="margin:0;">當天班表／約課（{{ target_date }}{% if is_today %}，今天{% endif %}）</h2>
         <div class="btn-row">
+            <a href="/admin/day/print?d={{ target_date }}" class="btn-ghost" target="_blank">列印班表＋課表</a>
             <a href="/admin/?d={{ prev_date }}" class="btn-ghost">‹ 前一天</a>
             <a href="/admin/" class="btn-ghost">今天</a>
             <a href="/admin/?d={{ next_date }}" class="btn-ghost">後一天 ›</a>

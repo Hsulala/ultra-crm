@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/png" href="/static/favicon.png">
+    <title>{{ date }} 班表與課表 - Ultra Fitness</title>
+    <style>
+        :root { --accent: #ec7b2d; --ink: #111; --rule: #bbb; }
+        * { box-sizing: border-box; }
+        body { margin: 0; font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; color: var(--ink); background: #eee; }
+        .toolbar { display: flex; gap: 10px; align-items: center; justify-content: center; padding: 12px; background: #fff; border-bottom: 2px solid var(--ink); }
+        .toolbar a, .toolbar button { font: inherit; font-weight: 700; padding: 8px 16px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; color: var(--ink); text-decoration: none; cursor: pointer; }
+        .toolbar button { background: var(--accent); color: #fff; }
+        .sheet { width: 210mm; min-height: 297mm; margin: 14px auto; padding: 14mm 14mm; background: #fff; }
+        h1 { margin: 0 0 4px; font-size: 22px; }
+        .sub { font-size: 13px; color: #555; margin-bottom: 14px; }
+        h2 { font-size: 15px; margin: 18px 0 6px; padding-bottom: 3px; border-bottom: 2px solid var(--ink); }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { border: 1px solid var(--rule); padding: 5px 7px; text-align: left; vertical-align: top; }
+        th { background: #f1f1f1; }
+        td.c, th.c { text-align: center; }
+        .on { font-weight: 900; }
+        .muted { color: #888; }
+        tr { page-break-inside: avoid; }
+        @page { size: A4; margin: 10mm; }
+        @media print {
+            body { background: #fff; }
+            .toolbar { display: none; }
+            .sheet { margin: 0; padding: 0; width: auto; min-height: 0; }
+        }
+    </style>
+</head>
+<body>
+<div class="toolbar">
+    <a href="/admin/day/print?d={{ prev_date }}">‹ 前一天</a>
+    <a href="/admin/day/print">今天</a>
+    <a href="/admin/day/print?d={{ next_date }}">後一天 ›</a>
+    <a href="/admin/?d={{ date }}">回總覽</a>
+    <button onclick="window.print()">列印</button>
+</div>
+<div class="sheet">
+    <h1>Ultra Fitness　當日班表與課表</h1>
+    <div class="sub">{{ date }}（週{{ weekday }}）</div>
+
+    <h2>今日班表</h2>
+    {% if coach_shifts or has_staff %}
+    <table>
+        <tr><th>人員</th><th class="c">早班 09-13</th><th class="c">中班 13-18</th><th class="c">晚班 18-22</th></tr>
+        {% for x in coach_shifts %}
+        <tr>
+            <td>{{ x.name }}（教練）</td>
+            {% for on in x.shifts %}<td class="c {% if on %}on{% endif %}">{% if on %}●{% else %}<span class="muted">－</span>{% endif %}</td>{% endfor %}
+        </tr>
+        {% endfor %}
+        {% if has_staff %}
+        <tr>
+            <td>櫃檯／人員</td>
+            {% for names in staff_shifts %}<td class="c">{% if names %}{{ names | join("、") }}{% else %}<span class="muted">－</span>{% endif %}</td>{% endfor %}
+        </tr>
+        {% endif %}
+    </table>
+    {% else %}
+    <p class="muted">今天沒有排班資料（班表還沒排或還沒發布）</p>
+    {% endif %}
+
+    <h2>今日課表（共 {{ lessons | length }} 堂）</h2>
+    {% if lessons %}
+    <table>
+        <tr><th style="width:56px;">時間</th><th style="width:70px;">課程</th><th style="width:90px;">教練</th><th>學員</th><th class="c" style="width:64px;">簽到</th></tr>
+        {% for l in lessons %}
+        <tr>
+            <td><b>{{ l.time }}</b></td>
+            <td>{{ l.area }}</td>
+            <td>{{ l.coach }}</td>
+            <td>{{ l.students }}</td>
+            <td class="c">{% if l.status %}{{ l.status }}{% else %}&nbsp;{% endif %}</td>
+        </tr>
+        {% endfor %}
+    </table>
+    {% else %}
+    <p class="muted">今天沒有排課</p>
+    {% endif %}
+</div>
+</body>
+</html>

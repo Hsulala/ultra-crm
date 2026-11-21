@@ -87,6 +87,18 @@ def drawn(kind):
             col = ORANGE if i == 0 else BLACK
             d.line([(262 * k, (y + 4) * k), (290 * k, (y + 34) * k), (336 * k, (y - 28) * k)], fill=col, width=int(st * 0.75), joint='curve')
             d.line([385 * k, (y + 4) * k, 585 * k, (y + 4) * k], fill=BLACK, width=int(st * 0.55))
+    elif kind == 'schedule':
+        # 排班月曆：黑色外框＋上方兩個掛環，格子裡幾個黑點、一個橘色圓圈標出今天的班
+        rr((150, 70, 683, 480), 46)
+        d.line([150 * k, 190 * k, 683 * k, 190 * k], fill=BLACK, width=st)
+        for rx in (270, 563):
+            d.rounded_rectangle([(rx - 14) * k, 25 * k, (rx + 14) * k, 115 * k], 14 * k, fill=BLACK)
+        for r_i, y in enumerate((255, 345, 430)):
+            for c_i, x in enumerate((245, 340, 435, 530)):
+                if r_i == 1 and c_i == 2:
+                    d.ellipse([(x - 38) * k, (y - 38) * k, (x + 38) * k, (y + 38) * k], fill=ORANGE)
+                else:
+                    d.ellipse([(x - 17) * k, (y - 17) * k, (x + 17) * k, (y + 17) * k], fill=BLACK)
     return img.resize((w, h), Image.LANCZOS)
 
 
@@ -103,12 +115,13 @@ ICONS = {
     'contact': lambda: drawn('contact'),
     'ticket': lambda: drawn('ticket'),
     'checkin': lambda: drawn('checkin'),
+    'schedule': lambda: drawn('schedule'),
 }
 
 LABELS = {
     'bind': 'MEMBER', 'website': 'WEBSITE', 'booking': 'BOOKING', 'contracts': 'CONTRACT', 'records': 'CONTENT',
     'record': 'RECORD', 'my_bookings': 'MY BOOKING', 'card': 'MEMBER CARD', 'inbody': 'INBODY', 'contact': 'CONTACT',
-    'ticket': 'TICKET', 'checkin': 'CHECK-IN',
+    'ticket': 'TICKET', 'checkin': 'CHECK-IN', 'schedule': 'SCHEDULE',
 }
 
 # 版型：(欄數, 列數)；每個身分是一個版型加上由左到右、由上到下的格子內容
@@ -116,7 +129,7 @@ MENUS = {
     'default': ((2, 2), ['bind', 'booking', 'website', 'contact']),
     'student': ((3, 2), ['card', 'contracts', 'booking', 'my_bookings', 'inbody', 'contact']),
     'membership': ((3, 2), ['card', 'booking', 'my_bookings', 'inbody', 'website', 'contact']),
-    'coach': ((2, 1), ['checkin', 'my_bookings']),
+    'coach': ((2, 2), ['checkin', 'my_bookings', 'schedule', 'booking']),
     'venue_coach': ((2, 1), ['booking', 'my_bookings']),
     'venue_student': ((3, 1), ['card', 'ticket', 'contact']),
 }

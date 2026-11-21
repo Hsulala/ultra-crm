@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<title>排班</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<link rel="stylesheet" href="../shared.css">
+<style>
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .tabs button { flex: 1; padding: 9px 0; border: 2.5px solid var(--ink); border-radius: 999px; background: #fff; font: inherit; font-size: 15px; font-weight: 800; cursor: pointer; }
+    .tabs button.on { background: var(--accent); color: #fff; box-shadow: 3px 3px 0 var(--ink); }
+    .monthbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .monthbar b { font: italic 800 22px "Barlow Condensed", sans-serif; }
+    .monthbar button { width: 40px; height: 40px; border: 2.5px solid var(--ink); border-radius: 50%; background: #fff; font-size: 18px; font-weight: 900; cursor: pointer; }
+    .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+    .cal .wd { text-align: center; font-size: 12px; font-weight: 800; color: var(--muted); }
+    .cal .day { min-height: 58px; padding: 4px 2px; border: 2px solid var(--ink); border-radius: 10px; background: #fff; text-align: center; cursor: pointer; font: inherit; }
+    .cal .day.blank { visibility: hidden; }
+    .cal .day .n { font: italic 800 16px "Barlow Condensed", sans-serif; display: block; }
+    .cal .day .s { font-size: 11px; font-weight: 800; display: block; line-height: 1.25; }
+    .cal .day.off { background: var(--danger-bg); }
+    .cal .day.rest { background: #ececec; color: var(--muted); border-style: dashed; }
+    .cal .day.today { box-shadow: 2px 2px 0 var(--accent); }
+    .legend { font-size: 12px; color: var(--muted); margin: 8px 2px 12px; }
+    .sheet { position: fixed; inset: 0; background: rgba(17,17,17,.5); display: none; align-items: flex-end; z-index: 50; }
+    .sheet.open { display: flex; }
+    .sheet .box { width: 100%; background: #fff; border: 3px solid var(--ink); border-radius: 22px 22px 0 0; padding: 18px 16px 24px; }
+    .chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+    .chip { padding: 9px 14px; border: 2.5px solid var(--ink); border-radius: 999px; background: #fff; font: inherit; font-size: 15px; font-weight: 800; cursor: pointer; }
+    .chip.on { background: var(--accent); color: #fff; }
+    .chip.bad.on { background: var(--ink); color: #fff; }
+    .chip:disabled { opacity: .35; }
+    .box input[type=text] { width: 100%; padding: 10px; border: 2px solid var(--ink); border-radius: 10px; font: inherit; margin-bottom: 12px; }
+    .wrow { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px dashed #ccc; }
+    .wrow .l { width: 44px; font-weight: 900; }
+    .pub { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px dashed #ccc; font-size: 15px; }
+    .pub.mine { font-weight: 900; color: var(--accent); }
+    .pub .d { font: italic 800 18px "Barlow Condensed", sans-serif; min-width: 88px; }
+    .bigbtn { width: 100%; margin-top: 12px; }
+</style>
+</head>
+<body>
+<div class="page">
+    <div class="header">
+        <span class="eyebrow">SCHEDULE</span>
+        <h1>排班</h1>
+        <p id="sub">預設每天都能上班，只要點「不能上班」的日子</p>
+    </div>
+    <div id="msg"></div>
+    <div class="tabs">
+        <button data-tab="avail" class="on">不能上班</button>
+        <button data-tab="pattern">固定班型</button>
+        <button data-tab="published">班表</button>
+    </div>
+    <div class="monthbar" id="monthbar">
+        <button id="prev" aria-label="上個月">‹</button><b id="mlabel"></b><button id="next" aria-label="下個月">›</button>
+    </div>
+    <div id="content"><div class="loading">載入中...</div></div>
+</div>
+
+<div class="sheet" id="sheet"><div class="box" id="sheetbox"></div></div>
+
+<script src="../shared.js"></script>
+<script>
+    const DEV_LINE_USER_ID = "dev-coach-1";
+    const SHIFTS = [["morning", "早"], ["afternoon", "中"], ["evening", "晚"]];
+    const SHIFT_NAME = { morning: "早班 09-13", afternoon: "中班 13-18", evening: "晚班 18-22" };
+    const WD = ["一", "二", "三", "四", "五", "六", "日"];
+    const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const pad = (n) => String(n).padStart(2, "0");
+    const todayStr = () => new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+
+    let tab = "avail";
+    let year = Number(todayStr().slice(0, 4));
+    let month = Number(todayStr().slice(5, 7));
+    let data = null;      // /schedule/mine
+    let pattern = [];     // [{weekday, shift}]
+    let off = {};         // { 日期: Set(班別) }
+    let notes = {};       // { 日期: 備註 }
+    let dirty = false;
+    let editing = null;
+
+    function showMsg(text, ok) {
+        const box = document.getElementById("msg");
+        box.innerHTML = text ? `<div class="${ok ? "success-toast" : "error-box"}">${esc(text)}</div>` : "";
+        if (text && ok) setTimeout(() => { box.innerHTML = ""; }, 2500);
+    }
+
+    // 週一 = 0
+    const weekday = (date) => (new Date(date + "T00:00:00Z").getUTCDay() + 6) % 7;
+    // 這天「固定班型」裡有哪幾班（沒設班型＝三班都上）
+    function baseShifts(date) {
+        if (!pattern.length) return SHIFTS.map((s) => s[0]);
+        return pattern.filter((p) => p.weekday === weekday(date)).map((p) => p.shift);
+    }
+
+    async function load() {
+        document.getElementById("mlabel").textContent = `${year} 年 ${month} 月`;
+        document.getElementById("content").innerHTML = `<div class="loading">載入中...</div>`;
+        try {
+            const r = await apiFetch(`/api/liff/schedule/mine?year=${year}&month=${month}`, DEV_LINE_USER_ID);
+            if (!r) return;
+            data = r; pattern = r.pattern; off = {}; notes = {}; dirty = false;
+            for (const u of r.unavailable) {
+                (off[u.unavailable_date] ??= new Set()).add(u.shift);
+                if (u.note) notes[u.unavailable_date] = u.note;
+            }
+            render();
+        } catch (err) {
+            document.getElementById("content").innerHTML = `<div class="error-box">載入失敗：${esc(err.message)}</div>`;
+        }
+    }
+
+    function render() {
+        document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+        document.getElementById("monthbar").style.display = tab === "pattern" ? "none" : "flex";
+        if (tab === "avail") renderAvail(); else if (tab === "pattern") renderPattern(); else renderPublished();
+    }
+
+    function renderAvail() {
+        const first = `${year}-${pad(month)}-01`;
+        const count = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        const today = todayStr();
+        let cells = WD.map((w) => `<div class="wd">${w}</div>`).join("") + `<div class="day blank"></div>`.repeat(weekday(first));
+        for (let d = 1; d <= count; d++) {
+            const date = `${year}-${pad(month)}-${pad(d)}`;
+            const base = baseShifts(date);
+            const offSet = off[date] || new Set();
+            const working = base.filter((s) => !offSet.has(s));
+            let cls = "day", label;
+            if (!base.length) { cls += " rest"; label = "休"; }
+            else if (!working.length) { cls += " off"; label = "不上"; }
+            else if (working.length < base.length) { cls += " off"; label = working.map((s) => SHIFTS.find((x) => x[0] === s)[1]).join(""); }
+            else label = base.length === 3 ? "全天" : base.map((s) => SHIFTS.find((x) => x[0] === s)[1]).join("");
+            if (date === today) cls += " today";
+            cells += `<button class="${cls}" onclick="openDay('${date}')"><span class="n">${d}</span><span class="s">${label}</span></button>`;
+        }
+        const changed = Object.values(off).some((s) => s.size);
+        document.getElementById("content").innerHTML = `
+            <div class="cal">${cells}</div>
+            <div class="legend">灰色＝固定班型沒排班（休）；紅色＝有填「不能上班」；其餘＝可以上班。點一天可以改。${pattern.length ? "" : "（還沒設固定班型，預設每天都可上班）"}</div>
+            <button class="primary bigbtn" id="save">送出 ${month} 月（${changed ? "有標示不能上班的日子" : "全部可上班"}）</button>`;
+        document.getElementById("save").onclick = save;
+    }
+
+    function openDay(date) {
+        editing = date;
+        drawSheet();
+        document.getElementById("sheet").classList.add("open");
+    }
+
+    function drawSheet() {
+        const date = editing;
+        const base = baseShifts(date);
+        const offSet = off[date] || new Set();
+        const allOff = base.length > 0 && base.every((s) => offSet.has(s));
+        document.getElementById("sheetbox").innerHTML = `
+            <div class="card-title">${date.slice(5).replace("-", "/")}（週${WD[weekday(date)]}）</div>
+            ${base.length ? "" : `<div class="hint">這天固定班型沒有排班</div>`}
+            <div class="chips">
+                <button class="chip bad ${allOff ? "on" : ""}" ${base.length ? "" : "disabled"} onclick="toggleAll()">整天不能上</button>
+                ${SHIFTS.map(([k]) => `<button class="chip bad ${offSet.has(k) ? "on" : ""}" ${base.includes(k) ? "" : "disabled"} onclick="toggleShift('${k}')">${SHIFT_NAME[k]} 不能上</button>`).join("")}
+            </div>
+            <input type="text" id="note" maxlength="100" placeholder="備註（選填，例如：看牙醫）" value="${esc(notes[date] || "")}">
+            <button class="primary" onclick="closeDay()">完成</button>`;
+    }
+
+    function toggleShift(k) {
+        const set = off[editing] ??= new Set();
+        set.has(k) ? set.delete(k) : set.add(k);
+        dirty = true; drawSheet();
+    }
+    function toggleAll() {
+        const base = baseShifts(editing);
+        const set = off[editing] ??= new Set();
+        const all = base.every((s) => set.has(s));
+        base.forEach((s) => (all ? set.delete(s) : set.add(s)));
+        dirty = true; drawSheet();
+    }
+    function closeDay() {
+        const note = document.getElementById("note").value.trim();
+        if (note) notes[editing] = note; else delete notes[editing];
+        document.getElementById("sheet").classList.remove("open");
+        renderAvail();
+    }
+
+    async function save() {
+        const btn = document.getElementById("save");
+        const entries = [];
+        for (const [date, set] of Object.entries(off).sort()) {
+            for (const [k] of SHIFTS) if (set.has(k)) entries.push({ unavailable_date: date, shift: k, note: notes[date] || null });
+        }
+        btn.disabled = true; btn.textContent = "送出中...";
+        try {
+            const r = await apiFetch("/api/liff/schedule/unavailability", DEV_LINE_USER_ID, { method: "POST", body: JSON.stringify({ target_month: `${year}-${pad(month)}-01`, entries }) });
+            if (!r) return;
+            showMsg(entries.length ? `已送出 ${month} 月的不能上班日子，店長排班會參考` : `已送出：${month} 月全部可以上班`, true);
+        } catch (err) { showMsg("送出失敗：" + err.message, false); }
+        btn.disabled = false; btn.textContent = `送出 ${month} 月`;
+    }
+
+    function renderPattern() {
+        const has = (w, s) => pattern.some((p) => p.weekday === w && p.shift === s);
+        document.getElementById("content").innerHTML = `
+            <div class="card">
+                <div class="hint" style="margin-bottom:6px">存一次「我每週哪幾天上哪一班」，每個月自動帶入，之後只要改例外。都不選＝每天都可上班。</div>
+                ${WD.map((w, i) => `<div class="wrow"><span class="l">週${w}</span>${SHIFTS.map(([k, n]) => `<button class="chip ${has(i, k) ? "on" : ""}" onclick="togglePattern(${i}, '${k}')">${n}</button>`).join("")}</div>`).join("")}
+            </div>
+            <button class="primary bigbtn" id="savep">儲存固定班型</button>`;
+        document.getElementById("savep").onclick = savePattern;
+    }
+    function togglePattern(w, s) {
+        const i = pattern.findIndex((p) => p.weekday === w && p.shift === s);
+        if (i >= 0) pattern.splice(i, 1); else pattern.push({ weekday: w, shift: s });
+        renderPattern();
+    }
+    async function savePattern() {
+        try {
+            const r = await apiFetch("/api/liff/schedule/pattern", DEV_LINE_USER_ID, { method: "PUT", body: JSON.stringify({ entries: pattern }) });
+            if (!r) return;
+            showMsg("固定班型已儲存", true);
+        } catch (err) { showMsg("儲存失敗：" + err.message, false); }
+    }
+
+    function renderPublished() {
+        const list = data.published;
+        if (!list.length) {
+            document.getElementById("content").innerHTML = `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4 M16 2v4 M3 6h18v15H3z M3 10h18"/></svg></div>店長還沒有發布 ${month} 月班表</div>`;
+            return;
+        }
+        const byDate = new Map();
+        for (const s of list) { if (!byDate.has(s.work_date)) byDate.set(s.work_date, []); byDate.get(s.work_date).push(s); }
+        const order = { morning: 0, afternoon: 1, evening: 2 };
+        document.getElementById("content").innerHTML = `<div class="card">` + [...byDate.entries()].map(([date, rows]) => {
+            const mine = rows.some((r) => r.mine);
+            rows.sort((a, b) => order[a.shift] - order[b.shift]);
+            return `<div class="pub ${mine ? "mine" : ""}"><span class="d">${date.slice(5).replace("-", "/")}（${WD[weekday(date)]}）</span><span style="text-align:right">${rows.map((r) => `${SHIFTS.find((x) => x[0] === r.shift)[1]} ${esc(r.coach_name)}`).join("　")}</span></div>`;
+        }).join("") + `</div><div class="legend">橘色粗體＝有你的班</div>`;
+    }
+
+    document.querySelectorAll(".tabs button").forEach((b) => { b.onclick = () => { tab = b.dataset.tab; render(); }; });
+    document.getElementById("prev").onclick = () => { month--; if (month < 1) { month = 12; year--; } load(); };
+    document.getElementById("next").onclick = () => { month++; if (month > 12) { month = 1; year++; } load(); };
+    document.getElementById("sheet").onclick = (e) => { if (e.target.id === "sheet") closeDay(); };
+
+    (async () => {
+        try {
+            const me = await apiFetch("/api/liff/me", DEV_LINE_USER_ID);
+            if (!me) return;
+            if (!me.bound || me.role !== "coach") {
+                document.getElementById("content").innerHTML = `<div class="error-box">這個功能限店內教練使用，請先完成教練綁定</div>`;
+                document.getElementById("monthbar").style.display = "none";
+                return;
+            }
+            load();
+        } catch (err) {
+            document.getElementById("content").innerHTML = `<div class="error-box">載入失敗：${esc(err.message)}</div>`;
+        }
+    })();
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 // 對應 app/services/booking_service.py、capacity_service.py、venue_booking_service.py
 import { HttpError } from '../lib/http.js';
-import { pad } from '../lib/time.js';
+import { addDays, pad } from '../lib/time.js';
 
 export class BookingError extends HttpError { constructor(msg, status = 400) { super(status, msg); } }
 
@@ -70,6 +70,46 @@ export async function createBooking(db, { contractId, slotDate, slotTime, area, 
     throw new BookingError(`該時段皮拉提斯名額已滿（目前 ${used}/${PILATES_CAPACITY}，還需要 ${units} 個名額）`);
   }
   return row;
+}
+
+export const MAX_REPEAT_WEEKS = 12;
+
+/**
+ * 固定每週重複約課：從 slotDate 起每隔 7 天約一堂，共 weeks 堂（含第一週）。
+ * 某一週撞到（教練時段被占、皮拉提斯名額滿）就跳過那一週，其餘照建，回報 { created, conflicts: [{ slot_date, reason }] }。
+ * 次數不能超過合約剩餘堂數（約課不扣堂，扣堂在簽到時，但約超過剩餘堂數沒有意義）。
+ */
+export async function createRecurringBookings(db, { weeks, ...p }) {
+  if (!Number.isInteger(weeks) || weeks < 1 || weeks > MAX_REPEAT_WEEKS) throw new BookingError(`重複週數必須是 1 到 ${MAX_REPEAT_WEEKS}`);
+  if (weeks > 1) {
+    const c = await db.first('SELECT total_sessions, used_sessions FROM contracts WHERE id = ?', p.contractId);
+    if (c && weeks > c.total_sessions - c.used_sessions) throw new BookingError(`這份合約只剩 ${c.total_sessions - c.used_sessions} 堂，最多只能重複 ${c.total_sessions - c.used_sessions} 週`);
+  }
+  const created = [];
+  const conflicts = [];
+  for (let i = 0; i < weeks; i += 1) {
+    const slotDate = addDays(p.slotDate, i * 7);
+    try {
+      created.push(await createBooking(db, { ...p, slotDate }));
+    } catch (error) {
+      if (!(error instanceof BookingError) || i === 0 && weeks === 1) throw error;
+      conflicts.push({ slot_date: slotDate, reason: error.message });
+    }
+  }
+  if (!created.length) throw new BookingError(`每一週都約不成：${conflicts.map((x) => `${x.slot_date}（${x.reason}）`).join('、')}`);
+  return { created, conflicts };
+}
+
+/** 簽到後「約下一堂」：同一份合約、同一位教練、同一時段，下週同一天。下週已經有約了就直接回傳那一筆 */
+export async function bookNextWeek(db, { bookingId, coachId, createdById = null }) {
+  const b = await db.first('SELECT * FROM bookings WHERE id = ?', bookingId);
+  if (!b) throw new BookingError('找不到這筆預約', 404);
+  if (b.coach_id !== coachId) throw new BookingError('只能幫自己的學生約課', 403);
+  const slotDate = addDays(b.slot_date, 7);
+  const dup = await db.first("SELECT * FROM bookings WHERE contract_id = ? AND slot_date = ? AND slot_start_time = ? AND status IN ('booked', 'completed') LIMIT 1", b.contract_id, slotDate, b.slot_start_time);
+  if (dup) return { booking: dup, already: true };
+  const booking = await createBooking(db, { contractId: b.contract_id, slotDate, slotTime: b.slot_start_time, area: b.area, coachId: b.coach_id, createdById });
+  return { booking, already: false };
 }
 
 export async function cancelBooking(db, id) {
@@ -215,8 +255,8 @@ export async function buildDayGrid(db, date) {
     const cells = {};
     for (const h of DAY_GRID_HOURS) {
       cells[h] = [
-        ...(strength.get(`${coach.id}|${h}`) ?? []).map((b) => ({ booking_id: b.id, kind: 'booking', status: b.status, label: names(students(b.contract_id)) })),
-        ...trials.filter((t) => t.area === 'strength' && t.coach_id === coach.id && t.slot_start_time === h).map((t) => ({ booking_id: t.id, kind: 'trial', label: `【體驗】${t.customer_name}` })),
+        ...(strength.get(`${coach.id}|${h}`) ?? []).map((b) => ({ booking_id: b.id, kind: 'booking', status: b.status, label: names(students(b.contract_id)), students: names(students(b.contract_id)) })),
+        ...trials.filter((t) => t.area === 'strength' && t.coach_id === coach.id && t.slot_start_time === h).map((t) => ({ booking_id: t.id, kind: 'trial', label: `【體驗】${t.customer_name}`, students: `【體驗】${t.customer_name}` })),
       ];
     }
     return {
@@ -236,6 +276,7 @@ export async function buildDayGrid(db, date) {
         booking_id: vb.id,
         label: `${vb.customer_name}／${venueNames.get(vb.venue_coach_id) ?? '?'}${vb.party_size === 2 ? '(1對2)' : ''}`,
         venue_coach_id: vb.venue_coach_id,
+        students: `${vb.customer_name}${vb.party_size === 2 ? '(1對2)' : ''}`, coach: `${venueNames.get(vb.venue_coach_id) ?? '?'}（場租）`,
       }));
     }
     return { slot_number: slot, cells };
@@ -251,10 +292,10 @@ export async function buildDayGrid(db, date) {
     pilatesCells[h] = (pilatesByHour.get(h) ?? []).map((b) => {
       const s = students(b.contract_id);
       const coachName = b.coach_id != null ? (coachNames.get(b.coach_id) ?? '?') : (venueNames.get(b.venue_coach_id) ?? '?');
-      return { booking_id: b.id, kind: 'booking', status: b.status, label: `${names(s)}／${coachName}${s.length >= 2 ? '(1對2)' : ''}` };
+      return { booking_id: b.id, kind: 'booking', status: b.status, label: `${names(s)}／${coachName}${s.length >= 2 ? '(1對2)' : ''}`, students: names(s), coach: coachName };
     });
     for (const t of trials.filter((x) => x.area === 'pilates' && x.slot_start_time === h)) {
-      pilatesCells[h].push({ booking_id: t.id, kind: 'trial', label: `【體驗】${t.customer_name}／${coachNames.get(t.coach_id) ?? '?'}` });
+      pilatesCells[h].push({ booking_id: t.id, kind: 'trial', label: `【體驗】${t.customer_name}／${coachNames.get(t.coach_id) ?? '?'}`, students: `【體驗】${t.customer_name}`, coach: coachNames.get(t.coach_id) ?? '?' });
     }
   }
   return { hours: DAY_GRID_HOURS, columns, venue_columns: venueColumns, pilates_cells: pilatesCells, pilates_contract_options: pilatesOptions };

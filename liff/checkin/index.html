@@ -64,6 +64,7 @@
             const buttons = i.status === "booked"
                 ? `<button class="go" onclick="sign(${i.booking_id}, 'completed')">簽到</button><button onclick="sign(${i.booking_id}, 'no_show')">未到</button>`
                 : `<button class="undo" onclick="sign(${i.booking_id}, 'booked')">改回未簽</button>`;
+            const nextBtn = i.status === "completed" ? `<button class="go" onclick="bookNext(${i.booking_id})">約下一堂（下週同一時段）</button>` : "";
             return `<div class="card ${cls}">
                 <div class="student">
                     <div><div class="time">${esc(String(i.time).slice(0, 5))}</div><div class="name">${esc(i.student_names.join("、") || "（沒有學員）")}</div>
@@ -71,6 +72,7 @@
                     ${badge}
                 </div>
                 <div class="actions" id="act-${i.booking_id}">${buttons}</div>
+                ${nextBtn ? `<div class="actions" id="next-${i.booking_id}">${nextBtn}</div>` : ""}
             </div>`;
         }).join("");
     }
@@ -87,6 +89,21 @@
             showMsg(err.message, false);
         }
         render();
+    }
+
+    async function bookNext(id) {
+        const box = document.getElementById("next-" + id);
+        box.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+        try {
+            const r = await apiFetch("/api/liff/bookings/" + id + "/next", DEV_LINE_USER_ID, { method: "POST" });
+            if (!r) return;
+            const when = `${r.slot_date.slice(5).replace("-", "/")} ${r.slot_start_time.slice(0, 5)}`;
+            showMsg(r.already ? `下週 ${when} 已經約好了` : `已約好下一堂：${when}`, true);
+            box.innerHTML = `<button class="undo" disabled>✓ 下一堂 ${when} 已約</button>`;
+        } catch (err) {
+            showMsg(err.message, false);
+            box.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+        }
     }
 
     async function main() {

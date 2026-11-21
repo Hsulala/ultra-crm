@@ -76,6 +76,7 @@
     const SCHEDULE_BY_DAY = {{ schedule_by_day_json | safe }};
     const COACHES = {{ coaches_json | safe }};
     const STAFF = {{ staff_json | safe }};
+    const AVAILABILITY = {{ availability_json | safe }}; // 教練自己填的：{ 日期: { 班別: [可以上班的教練] } }
     const SHIFTS = [
         { value: "morning", label: "早班 09:00-13:00" },
         { value: "afternoon", label: "中班 13:00-18:00" },
@@ -109,6 +110,7 @@
             return `
                 <div style="margin-bottom:16px;">
                     <label style="display:block; font-weight:900; font-size:14px; margin-bottom:8px;">${s.label}</label>
+                    <div style="font-size:12px; color:var(--muted); margin-bottom:6px;">教練可上：${((AVAILABILITY[currentDay] || {})[s.value] || []).join("、") || "（沒有人）"}</div>
                     ${chips}
                     <div class="form-row" style="margin-bottom:0;">
                         <div>

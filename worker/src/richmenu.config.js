@@ -32,6 +32,7 @@ export const richMenuConfig = {
     { key: 'liff_my_contracts', label: '合約與歷年上課日期', uri: uri('my-contracts') },
     { key: 'liff_tickets', label: '我的票券（場租學員）', uri: uri('tickets') },
     { key: 'liff_checkin', label: '今天的學生（教練簽到）', uri: uri('checkin') },
+    { key: 'liff_schedule', label: '排班（教練）', uri: uri('schedule') },
   ],
 
   // 第一次開啟編輯頁時的預設內容（由左到右、由上到下）。對應 richmenu-images/ 裡的五張圖。
@@ -40,7 +41,7 @@ export const richMenuConfig = {
     default: { layout: 'large_4', areas: [p('liff_bind'), p('liff_booking'), website, contact] },
     student: { layout: 'large_6', areas: [p('liff_card'), p('liff_my_contracts'), p('liff_booking'), p('liff_my_bookings'), p('liff_inbody'), contact] },
     membership: { layout: 'large_6', areas: [p('liff_card'), p('liff_booking'), p('liff_my_bookings'), p('liff_inbody'), website, contact] },
-    coach: { layout: 'large_2h', areas: [p('liff_checkin'), p('liff_my_bookings')] },
+    coach: { layout: 'large_4', areas: [p('liff_checkin'), p('liff_my_bookings'), p('liff_schedule'), p('liff_booking')] },
     venue_coach: { layout: 'large_2h', areas: [p('liff_booking'), p('liff_my_bookings')] },
     venue_student: { layout: 'large_3h', areas: [p('liff_card'), p('liff_tickets'), contact] },
   },

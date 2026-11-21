@@ -26,8 +26,6 @@
 <script>
     const DEV_LINE_USER_ID = "dev-coach-dk";
     const AREA_NAMES = { strength: "重訓", pilates: "皮拉提斯" };
-    // 營業時段：07:00～22:00，每小時一個時段
-    const TIMES = Array.from({ length: 16 }, (_, i) => `${String(7 + i).padStart(2, "0")}:00`);
     let me = null;
     let contracts = [];
 
@@ -46,11 +44,35 @@
             <select id="contract"><option value="">-- 請選擇學員 --</option>${options}</select>
             <label for="date">日期</label>
             <input type="date" id="date" value="${today()}" min="${today()}">
-            <label for="time">時段</label>
-            <select id="time">${TIMES.map((t) => `<option value="${t}">${t}</option>`).join("")}</select>
+            <label for="time">時段（只列出你有班、而且還沒被約走的時段）</label>
+            <select id="time"><option value="">載入中...</option></select>
+            <label for="repeat">重複</label>
+            <select id="repeat">${[1, 2, 3, 4, 6, 8, 12].map((n) => `<option value="${n}">${n === 1 ? "只約這一次" : `每週同一時間，共 ${n} 週`}</option>`).join("")}</select>
             <button class="primary" id="submit">送出預約</button>
         </div>`;
         document.getElementById("submit").addEventListener("click", submit);
+        document.getElementById("date").addEventListener("change", loadSlots);
+        document.getElementById("contract").addEventListener("change", loadSlots);
+        loadSlots();
+    }
+
+    let slotSeq = 0;
+    async function loadSlots() {
+        const sel = document.getElementById("time");
+        const date = document.getElementById("date").value;
+        const contractId = document.getElementById("contract").value;
+        const seq = ++slotSeq;
+        if (!date) { sel.innerHTML = `<option value="">請先選日期</option>`; return; }
+        sel.innerHTML = `<option value="">載入中...</option>`;
+        try {
+            const r = await apiFetch(`/api/liff/bookings/available-slots?date=${date}${contractId ? `&contract_id=${contractId}` : ""}`, DEV_LINE_USER_ID);
+            if (!r || seq !== slotSeq) return;
+            sel.innerHTML = r.slots.length
+                ? r.slots.map((t) => `<option value="${t}">${t}</option>`).join("")
+                : `<option value="">${r.restricted && !r.shifts.length ? "這天沒有你的班" : "這天沒有空的時段"}</option>`;
+        } catch (err) {
+            if (seq === slotSeq) sel.innerHTML = `<option value="">載入失敗</option>`;
+        }
     }
 
     async function submit() {
@@ -58,13 +80,17 @@
         const contractId = parseInt(document.getElementById("contract").value, 10);
         const c = contracts.find((x) => x.contract_id === contractId);
         if (!c) { showMessage(`<div class="error-box">請先選擇學員</div>`); return; }
-        const body = { coach_id: me.id, contract_id: contractId, slot_date: document.getElementById("date").value, slot_start_time: document.getElementById("time").value, area: c.course_type };
+        const body = { coach_id: me.id, contract_id: contractId, slot_date: document.getElementById("date").value, slot_start_time: document.getElementById("time").value, area: c.course_type, repeat_weeks: parseInt(document.getElementById("repeat").value, 10) };
+        if (!body.slot_start_time) { showMessage(`<div class="error-box">請選擇有空的時段</div>`); return; }
         btn.disabled = true; btn.textContent = "送出中...";
         try {
             const r = await apiFetch("/api/liff/bookings", DEV_LINE_USER_ID, { method: "POST", body: JSON.stringify(body) });
             if (!r) return;
-            showMessage(`<div class="success-toast">✓ 已預約：${c.student_names.join("、")}　${r.slot_date} ${r.slot_start_time.slice(0, 5)}</div>`);
-            loadUpcoming();
+            const made = r.created ? r.created.length : 1;
+            const bad = r.conflicts || [];
+            showMessage(`<div class="success-toast">✓ 已預約：${c.student_names.join("、")}　${r.slot_date} ${r.slot_start_time.slice(0, 5)}${made > 1 ? `　共 ${made} 堂` : ""}</div>`
+                + (bad.length ? `<div class="error-box">這 ${bad.length} 週沒約成（其餘已建好）：<br>${bad.map((x) => `${x.slot_date.slice(5)}：${x.reason}`).join("<br>")}</div>` : ""));
+            loadUpcoming(); loadSlots();
         } catch (err) {
             showMessage(`<div class="error-box">預約失敗：${err.message}</div>`);
         } finally {

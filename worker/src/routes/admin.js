@@ -7,6 +7,7 @@ import { addDays, isDate, monthBounds, monthWeeks, nowMs, pad, taipeiParts, taip
 import { fromCents, money } from '../lib/money.js';
 import { pyDumps, PyFloat } from '../lib/pyjson.js';
 import { render } from '../render.js';
+import { monthAvailabilityAll, SHIFTS as SHIFT_KEYS } from '../services/availability.js';
 import { buildDayGrid, bookingOut, cancelBooking, cancelTrialBooking, cancelVenueBooking, createBooking, createTrialBooking, createVenueBooking } from '../services/bookings.js';
 import { activeContractsForCoach, contractOut, createContract, membersForContract, membersForContracts } from '../services/contracts.js';
 import {
@@ -426,10 +427,53 @@ admin.get('/schedule/page', async (c) => {
   const weeks = monthWeeks(year, month).map((week) => week.map((day) => ({ date: day, day: Number(day.slice(8)), in_month: Number(day.slice(5, 7)) === month, is_today: day === today, entries: byDay[day] ?? [] })));
   const coaches = await db.all("SELECT * FROM members WHERE role = 'coach' ORDER BY id");
   const staff = await db.all('SELECT * FROM admin_users WHERE is_active = 1 ORDER BY username, id');
+  // 教練自己在 LIFF 填的固定班型＋例外：{ 日期: { 班別: [可以上班的教練姓名] } }，給排班時參考
+  const avail = await monthAvailabilityAll(db, year, month);
+  const availByDay = {};
+  for (const x of coaches.filter((m) => m.is_active)) {
+    for (const [date, shifts] of Object.entries(avail[x.id] ?? {})) {
+      for (const sh of shifts) ((availByDay[date] ??= {})[sh] ??= []).push(x.name);
+    }
+  }
   return render(c, 'admin/schedule.html', {
+    availability_json: pyDumps(availByDay),
     current_user: user, active: 'schedule', today, year, month, weeks, coaches,
     prev_year: month === 1 ? year - 1 : year, prev_month: month === 1 ? 12 : month - 1, next_year: month === 12 ? year + 1 : year, next_month: month === 12 ? 1 : month + 1,
     schedule_by_day_json: pyDumps(byDay), coaches_json: pyDumps(coaches.map((x) => ({ id: x.id, name: x.name }))), staff_json: pyDumps(staff.map((a) => ({ id: a.id, name: a.username }))),
+  });
+});
+// 每天印紙本用：當日各教練班別＋每一堂課（時間、學生、課程、簽到狀態）
+const AREA_LABELS = { strength: '重訓', pilates: '皮拉提斯' };
+const STATUS_LABELS = { booked: '未簽', completed: '已簽到', no_show: '未到' };
+admin.get('/day/print', async (c) => {
+  const user = await currentAdmin(c);
+  const db = c.get('db');
+  const d = c.req.query('d');
+  if (d !== undefined && d !== '' && !isDate(d)) fail(422, '日期格式不正確');
+  const date = d || taipeiToday();
+  const grid = await buildDayGrid(db, date);
+  const adminNames = new Map((await db.all('SELECT id, username FROM admin_users')).map((a) => [a.id, a.username]));
+  const staffRows = await db.all('SELECT shift, admin_user_id FROM schedules WHERE work_date = ? AND admin_user_id IS NOT NULL ORDER BY id', date);
+  const shiftRows = await db.all('SELECT shift, coach_id FROM schedules WHERE work_date = ? AND coach_id IS NOT NULL ORDER BY id', date);
+  const coachShifts = grid.columns.map((col) => ({ name: col.coach_name, shifts: SHIFT_KEYS.map((k) => shiftRows.some((r) => r.coach_id === col.coach_id && r.shift === k)) }))
+    .filter((x) => x.shifts.some(Boolean));
+  const staffShifts = SHIFT_KEYS.map((k) => staffRows.filter((r) => r.shift === k).map((r) => adminNames.get(r.admin_user_id) ?? '?'));
+  const lessons = [];
+  const push = (hour, area, coach, students, cell) => lessons.push({
+    time: hour.slice(0, 5), area, coach, students,
+    status: cell.kind === 'trial' ? '體驗' : cell.status ? STATUS_LABELS[cell.status] ?? cell.status : '',
+  });
+  for (const h of grid.hours) {
+    for (const col of grid.columns) for (const cell of col.cells[h] ?? []) push(h, AREA_LABELS.strength, col.coach_name, cell.students ?? cell.label, cell);
+    for (const cell of grid.pilates_cells[h] ?? []) push(h, AREA_LABELS.pilates, cell.coach, cell.students, cell);
+    for (const col of grid.venue_columns) for (const cell of col.cells[h] ?? []) push(h, '場租', cell.coach, cell.students, cell);
+  }
+  const order = { 重訓: 0, 皮拉提斯: 1, 場租: 2 };
+  lessons.sort((a, b) => a.time.localeCompare(b.time) || (order[a.area] ?? 9) - (order[b.area] ?? 9) || a.coach.localeCompare(b.coach));
+  const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+  return render(c, 'admin/day_print.html', {
+    current_user: user, date, weekday: WEEK[new Date(`${date}T00:00:00Z`).getUTCDay()], prev_date: addDays(date, -1), next_date: addDays(date, 1),
+    coach_shifts: coachShifts, staff_shifts: staffShifts, has_staff: staffShifts.some((x) => x.length), lessons,
   });
 });
 admin.get('/schedule', async (c) => {
