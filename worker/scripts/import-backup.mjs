@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { normalizeInstant } from '../src/lib/time.js';
 
 // 依外鍵順序（被參照的先寫）
-export const TABLES = ['members', 'venue_rental_coaches', 'admin_users', 'binding_codes', 'contracts', 'contract_members', 'contract_sessions', 'class_records',
+export const TABLES = ['members', 'venue_rental_coaches', 'admin_users', 'binding_codes', 'line_profiles', 'contracts', 'contract_members', 'contract_sessions', 'class_records',
   'coach_unavailabilities', 'coach_shift_patterns', 'schedules', 'notification_logs', 'item_catalog_entries', 'revenue_details', 'bookings', 'venue_bookings', 'trial_bookings', 'checkins', 'inbody_records', 'app_settings', 'cash_movements', 'cash_closings', 'richmenu_identities', 'richmenu_overrides'];
 const SKIP = new Set(['alembic_version', 'd1_migrations', 'import_guard', 'richmenu_menus', 'inbody_images']);
 const DATETIME = new Set(['created_at', 'updated_at', 'expires_at', 'used_at', 'submitted_at', 'sent_at', 'interval_start', 'closed_at', 'reviewed_at', 'voided_at']);

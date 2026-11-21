@@ -1,7 +1,7 @@
 // LIFF API（對應 app/routers/liff_api/*.py）與 LINE webhook、內部排程端點。
 import { Hono } from 'hono';
 import { currentMember, currentVenueCoach, lineUserId, requireMemberRole } from '../lib/auth.js';
-import { fail, parseBody, queryParam, readJson } from '../lib/http.js';
+import { HttpError, fail, parseBody, queryParam, readJson } from '../lib/http.js';
 import { replyMessages, verifySignature } from '../lib/line.js';
 import { CONTACT_KEYWORD, contactFlex } from '../lib/contact.js';
 import { taipeiToday } from '../lib/time.js';
@@ -12,6 +12,7 @@ import { cardToken, membershipActive, visitSummary } from '../services/checkins.
 import { recordsOfMember } from '../services/inbody.js';
 import { fileLinks } from './inbody.js';
 import { sessionsOfContract, setSignin, signinList, venueTicketSummary } from '../services/signin.js';
+import { profileOf, profileOut, registerProfile, trialsForProfile } from '../services/profiles.js';
 import { MEMBER_KIND_SQL, expireStaleCodes, memberKind, publishedSchedule, redeemBindingCode, scheduleOut, submitUnavailability } from '../services/people.js';
 
 export const liff = new Hono();
@@ -21,6 +22,13 @@ liff.post('/binding/redeem', async (c) => {
   const lineId = await lineUserId(c);
   const { target } = await redeemBindingCode(c.get('db'), c.env, { code: p.code, lineUserId: lineId });
   return c.json({ status: 'success', role: target.role || 'venue_coach', name: target.name });
+});
+
+// LINE 自助登記（訪客）：姓名＋手機。只建立「這個 LINE 帳號自稱是誰」，不會連到會員；會員身分由櫃檯核對
+liff.post('/profile/register', async (c) => {
+  const p = parseBody(await readJson(c), { name: 'str', phone: 'str' });
+  const profile = await registerProfile(c.get('db'), { lineUserId: await lineUserId(c), name: p.name, phone: p.phone });
+  return c.json({ status: 'success', ...profileOut(profile) });
 });
 
 liff.get('/contracts/mine', async (c) => {
@@ -126,21 +134,36 @@ liff.get('/me', async (c) => {
   if (m) return c.json({ bound: true, kind: m.kind, id: m.id, name: m.name, role: m.role, membership_active_until: m.membership_active_until ?? null });
   const v = await db.first('SELECT id, name FROM venue_rental_coaches WHERE line_user_id = ? AND is_active = 1 LIMIT 1', lineId);
   if (v) return c.json({ bound: true, kind: 'venue_coach', id: v.id, name: v.name, role: 'venue_coach' });
-  return c.json({ bound: false });
+  const profile = await profileOf(db, lineId);
+  return c.json({ bound: false, profile: profile ? profileOut(profile) : null });
 });
 
 liff.get('/bookings/mine', async (c) => {
-  const coach = await requireMemberRole(c, 'coach');
+  const lineId = await lineUserId(c);
   const db = c.get('db');
-  const rows = await bookingsForCoach(db, coach.id);
-  const members = await membersForContracts(db, [...new Set(rows.map((b) => b.contract_id))]);
-  const trials = await db.all("SELECT * FROM trial_bookings WHERE coach_id = ? AND status = 'booked' ORDER BY slot_date, slot_start_time", coach.id);
-  // 合約預約＋體驗課，依日期時間排序；student_names / kind 給「我的預約」頁顯示
-  const out = [
-    ...rows.map((b) => ({ ...bookingOut(b), kind: 'booking', student_names: (members.get(b.contract_id) ?? []).map((m) => m.name) })),
-    ...trials.map((t) => ({ id: t.id, coach_id: t.coach_id, contract_id: null, slot_date: t.slot_date, slot_start_time: t.slot_start_time, area: t.area, status: t.status, kind: 'trial', student_names: [t.customer_name] })),
-  ].sort((a, b) => (a.slot_date + a.slot_start_time).localeCompare(b.slot_date + b.slot_start_time));
-  return c.json(out);
+  const member = await db.first('SELECT * FROM members WHERE line_user_id = ? AND is_active = 1 LIMIT 1', lineId);
+  if (member?.role === 'coach') {
+    const rows = await bookingsForCoach(db, member.id);
+    const members = await membersForContracts(db, [...new Set(rows.map((b) => b.contract_id))]);
+    const trials = await db.all("SELECT * FROM trial_bookings WHERE coach_id = ? AND status = 'booked' ORDER BY slot_date, slot_start_time", member.id);
+    // 合約預約＋體驗課，依日期時間排序；student_names / kind 給「我的預約」頁顯示
+    const out = [
+      ...rows.map((b) => ({ ...bookingOut(b), kind: 'booking', student_names: (members.get(b.contract_id) ?? []).map((m) => m.name) })),
+      ...trials.map((t) => ({ id: t.id, coach_id: t.coach_id, contract_id: null, slot_date: t.slot_date, slot_start_time: t.slot_start_time, area: t.area, status: t.status, kind: 'trial', student_names: [t.customer_name] })),
+    ].sort((a, b) => (a.slot_date + a.slot_start_time).localeCompare(b.slot_date + b.slot_start_time));
+    return c.json(out);
+  }
+  // 學員／會員：自己合約的預約；加上自助登記時留的手機＋姓名對得上的體驗課。訪客（還沒連到會員）只有體驗課
+  const profile = await profileOf(db, lineId);
+  if (!member && !profile) throw new HttpError(403, '尚未綁定或登記，請先到「會員綁定」頁完成');
+  const today = taipeiToday();
+  const coachNames = new Map((await db.all("SELECT id, name FROM members WHERE role = 'coach'")).map((m) => [m.id, m.name]));
+  const own = member ? await db.all(`SELECT b.* FROM bookings b JOIN contract_members cm ON cm.contract_id = b.contract_id WHERE cm.member_id = ? AND b.status = 'booked' AND b.slot_date >= ? ORDER BY b.slot_date, b.slot_start_time`, member.id, today) : [];
+  const trials = profile ? await trialsForProfile(db, profile, today) : [];
+  return c.json([
+    ...own.map((b) => ({ ...bookingOut(b), kind: 'booking', coach_name: coachNames.get(b.coach_id) ?? null, student_names: [member.name] })),
+    ...trials.map((t) => ({ id: t.id, coach_id: t.coach_id, contract_id: null, slot_date: t.slot_date, slot_start_time: t.slot_start_time, area: t.area, status: t.status, kind: 'trial', coach_name: t.coach_name ?? null, student_names: [t.customer_name] })),
+  ].sort((a, b) => (a.slot_date + a.slot_start_time).localeCompare(b.slot_date + b.slot_start_time)));
 });
 
 liff.post('/bookings', async (c) => {

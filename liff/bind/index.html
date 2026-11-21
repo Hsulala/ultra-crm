@@ -14,7 +14,7 @@
     <div class="header">
         <span class="eyebrow">MEMBER</span>
         <h1>會員／教練綁定</h1>
-        <p>輸入店家給您的綁定碼，完成後選單會換成您的專屬功能</p>
+        <p>第一次使用請先用 LINE 登記姓名與手機；已有綁定碼的教練／學員可直接輸入綁定碼</p>
     </div>
 
     <div id="message"></div>
@@ -39,16 +39,52 @@
         </div>`;
     }
 
-    function renderForm() {
+    function renderProfile(p) {
+        return `<div class="card">
+            <div class="card-title-row"><div class="card-title">${p.name}</div><span class="badge badge-active">${p.linked ? "已核對" : "已登記"}</span></div>
+            <div class="meta-row"><span>手機 ${p.phone}</span></div>
+            <p class="hint">${p.linked ? "" : "已登記完成。已預約體驗課的話，可以直接到「我的預約」查看；要成為學員／會員，請在櫃檯報上姓名，櫃檯核對後選單就會換成專屬功能。"}</p>
+            <a href="../my-bookings/"><button class="primary" type="button">查看我的預約</button></a>
+        </div>`;
+    }
+
+    function renderForm(profile) {
         document.getElementById("content").innerHTML = `
         <div class="card">
-            <label for="code">綁定碼</label>
+            <div class="card-title">用 LINE 登記（體驗課／新朋友）</div>
+            <label for="p-name">姓名</label>
+            <input type="text" id="p-name" maxlength="30" placeholder="與預約體驗課時留的姓名相同" value="${profile ? profile.name : ""}">
+            <label for="p-phone">手機號碼</label>
+            <input type="tel" id="p-phone" inputmode="tel" maxlength="16" placeholder="09xxxxxxxx" value="${profile ? profile.phone : ""}">
+            <p class="hint">姓名與手機要和預約體驗課時留給店家的相同，才查得到您的預約。按下「登記」，即表示你同意本館蒐集並保存你的姓名與手機，僅供預約與身分核對使用。</p>
+            <button class="primary" id="register">${profile ? "更新登記資料" : "登記"}</button>
+        </div>
+        <div class="card">
+            <label for="code">已有綁定碼？</label>
             <input type="text" id="code" class="code-input" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="6 位數字">
-            <p class="hint">6 位數字綁定碼請向櫃台索取，有效期限內只能使用一次</p>
+            <p class="hint">教練、場租教練或櫃檯給了綁定碼的人，輸入後直接綁定；有效期限內只能使用一次</p>
             <p class="hint">按下「確認綁定」，即表示你同意本館蒐集並保存你的會員資料與體測（InBody）等數據，僅供你本人與你的教練、櫃台人員查看，不會提供給其他人。</p>
             <button class="primary" id="submit">確認綁定</button>
         </div>`;
         document.getElementById("submit").addEventListener("click", submit);
+        document.getElementById("register").addEventListener("click", register);
+    }
+
+    async function register() {
+        const btn = document.getElementById("register");
+        const name = document.getElementById("p-name").value.trim();
+        const phone = document.getElementById("p-phone").value.trim();
+        if (!name || !phone) { showMessage(`<div class="error-box">請填寫姓名與手機號碼</div>`); return; }
+        btn.disabled = true; btn.textContent = "登記中...";
+        try {
+            const r = await apiFetch("/api/liff/profile/register", DEV_LINE_USER_ID, { method: "POST", body: JSON.stringify({ name, phone }) });
+            if (!r) return;
+            showMessage(`<div class="success-toast">✓ 登記完成</div>`);
+            document.getElementById("content").innerHTML = renderProfile(r);
+        } catch (err) {
+            showMessage(`<div class="error-box">登記失敗：${err.message}</div>`);
+            btn.disabled = false; btn.textContent = "登記";
+        }
     }
 
     async function submit() {
@@ -72,7 +108,7 @@
         try {
             const me = await apiFetch("/api/liff/me", DEV_LINE_USER_ID);
             if (!me) return;
-            if (me.bound) renderBound(me); else renderForm();
+            if (me.bound) renderBound(me); else if (me.profile && !me.profile.linked) { renderForm(me.profile); document.getElementById("content").insertAdjacentHTML("afterbegin", renderProfile(me.profile)); } else renderForm(null);
         } catch (err) {
             document.getElementById("content").innerHTML = `<div class="error-box">載入失敗：${err.message}</div>`;
         }

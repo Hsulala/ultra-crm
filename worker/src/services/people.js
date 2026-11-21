@@ -76,7 +76,7 @@ export async function redeemBindingCode(db, env, { code, lineUserId }) {
 
 // 角色 → 圖文選單：有開「圖文選單管理」就用後台發布中的那張（老闆手動指定的身分優先）；
 // 沒開、或這個身分還沒發布過，退回環境變數（原本的做法）
-async function richMenuIdForRole(db, env, role, lineUserId) {
+export async function richMenuIdForRole(db, env, role, lineUserId) {
   if (featureOn(env, 'richmenu')) {
     const found = await menuIdForPerson(db, lineUserId, String(role) === 'null' ? 'default' : String(role));
     if (found.id) return found.id;

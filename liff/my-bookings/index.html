@@ -14,7 +14,7 @@
     <div class="header">
         <span class="eyebrow">MY SCHEDULE</span>
         <h1>我的預約</h1>
-        <p>今天起已排定的課，依日期排列</p>
+        <p>今天起已排定的課與體驗課，依日期排列</p>
     </div>
     <div id="content"><div class="loading">載入中...</div></div>
 </div>
@@ -49,7 +49,7 @@
                 <div class="section-title">${dayLabel(day)}</div>
                 <div class="card">${items.map((b) => `
                     <div class="booking-row">
-                        <span>${b.kind === "trial" ? "【體驗】" : ""}${b.student_names.join("、") || "（未填學員）"}｜${AREA_NAMES[b.area] || b.area}</span>
+                        <span>${b.kind === "trial" ? "【體驗】" : ""}${b.student_names.join("、") || "（未填學員）"}｜${AREA_NAMES[b.area] || b.area}${b.coach_name ? "｜" + b.coach_name : ""}</span>
                         <b>${b.slot_start_time.slice(0, 5)}</b>
                     </div>`).join("")}
                 </div>`).join("");
