@@ -17,7 +17,7 @@ import {
 import { CATEGORY_LABELS, CONTRACT_LABEL_SQL, PAYMENT_KIND_LABELS, applyMembershipPurchase, contractBalances, membershipMonths, coachClassCounts, createRevenueEntry, dailySummary, monthlyEntries, monthlySummary, paymentMethodSuggestions, revenueOut } from '../services/revenue.js';
 import * as cash from '../services/cash.js';
 import { runImport } from '../services/legacy.js';
-import { dismissProfile, linkProfileToMember, linkableMembers, pendingProfiles } from '../services/profiles.js';
+import { dismissProfile, linkAllSuggested, linkProfileToMember, pendingWithSuggestions } from '../services/profiles.js';
 import { MEMBER_KIND_SQL, releaseMenu } from '../services/people.js';
 
 const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%f000Z','now')";
@@ -181,8 +181,7 @@ admin.get('/members/page', async (c) => {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   page = Math.min(Math.max(page, 1), pages);
   const members = await db.all(`SELECT m.*, (${MEMBER_KIND_SQL}) AS kind FROM members m ${where} ORDER BY m.created_at DESC, m.id DESC LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`, ...args);
-  const pending = await pendingProfiles(db);
-  const linkable = pending.length ? await linkableMembers(db) : [];
+  const { pending, linkable } = await pendingWithSuggestions(db);
   return render(c, 'admin/members.html', { current_user: user, active: 'members', pending, linkable, members, q: q ?? '', kind, page, pages, total });
 });
 // 營收「客人姓名」建議清單（學員、會員；不含教練）
@@ -211,10 +210,15 @@ admin.post('/members/:id/membership', async (c) => {
 });
 // 待核對的 LINE 自助登記：櫃檯確認是本人後連到會員（等於替他綁定 LINE），或略過
 admin.post('/line-profiles/:id/link', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  const user = await requireRole(c, 'manager', 'front_desk');
   const p = parseBody(await readJson(c), { member_id: 'int' });
-  const { member } = await linkProfileToMember(c.get('db'), c.env, { profileId: pathId(c, 'id'), memberId: p.member_id });
+  const { member } = await linkProfileToMember(c.get('db'), c.env, { profileId: pathId(c, 'id'), memberId: p.member_id, by: { adminId: user.id } });
   return c.json({ status: 'success', name: member.name });
+});
+// 批次：姓名（或會員編號提示）明確對到唯一一位學員的，一次連結；同名、對不到的留給人工
+admin.post('/line-profiles/link-suggested', async (c) => {
+  const user = await requireRole(c, 'manager', 'front_desk');
+  return c.json({ status: 'success', ...await linkAllSuggested(c.get('db'), c.env, { adminId: user.id }) });
 });
 admin.post('/line-profiles/:id/dismiss', async (c) => {
   await requireRole(c, 'manager', 'front_desk');

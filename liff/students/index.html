@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<title>我的學員綁定</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<link rel="stylesheet" href="../shared.css">
+<style>
+    .stu { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .stu .name { font-size: 18px; font-weight: 900; }
+    .stu .sub { font-size: 13px; color: var(--muted); }
+    .cand { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1.5px dashed var(--muted); }
+    .cand img { width: 36px; height: 36px; border-radius: 50%; }
+    .cand .who { flex: 1; font-size: 14px; }
+    .btn { padding: 8px 16px; border: 2.5px solid var(--ink); border-radius: 999px; font: inherit; font-size: 15px; font-weight: 800; cursor: pointer; background: #fff; box-shadow: 3px 3px 0 var(--ink); }
+    .btn.go { background: var(--accent); color: #fff; }
+    .btn:disabled { opacity: .5; }
+    .code { font: italic 800 34px "Barlow Condensed", sans-serif; letter-spacing: 6px; color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="page">
+    <div class="header">
+        <span class="eyebrow">BINDING</span>
+        <h1>我的學員綁定</h1>
+        <p>還沒綁定 LINE 的學員。學員已在 LINE 登記的，確認是本人後按「確認是他」；還沒登記的，產生綁定碼給他</p>
+    </div>
+    <div id="msg"></div>
+    <div id="content"><div class="loading">載入中...</div></div>
+</div>
+
+<script src="../shared.js"></script>
+<script>
+    const DEV_LINE_USER_ID = "dev-coach-1";
+    const msg = (html) => { document.getElementById("msg").innerHTML = html; };
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+
+    async function load() {
+        const content = document.getElementById("content");
+        try {
+            const list = await apiFetch("/api/liff/coach/students", DEV_LINE_USER_ID);
+            if (!list) return;
+            if (!list.length) { content.innerHTML = '<div class="empty-state">您名下的學員都已綁定 LINE 了</div>'; return; }
+            content.innerHTML = list.map((s) => `
+                <div class="card" id="stu-${s.id}">
+                    <div class="stu">
+                        <div><div class="name">${esc(s.name)}</div><div class="sub">${esc(s.member_no)}</div></div>
+                        <button class="btn" data-code="${s.id}">產生綁定碼</button>
+                    </div>
+                    <div id="code-${s.id}"></div>
+                    ${s.profiles.map((p) => `
+                    <div class="cand">
+                        ${p.picture_url ? `<img src="${esc(p.picture_url)}" alt="">` : ""}
+                        <div class="who">LINE：${esc(p.display_name || "（未提供暱稱）")}<br><span class="sub">手機 ${esc(p.phone)}${p.hint_ok ? "　編號相符" : ""}</span></div>
+                        <button class="btn go" data-link="${s.id}" data-profile="${p.id}" data-name="${esc(s.name)}">確認是他</button>
+                    </div>`).join("")}
+                </div>`).join("");
+            content.querySelectorAll("[data-code]").forEach((b) => b.addEventListener("click", () => issueCode(b.dataset.code)));
+            content.querySelectorAll("[data-link]").forEach((b) => b.addEventListener("click", () => link(b.dataset.link, b.dataset.profile, b.dataset.name)));
+        } catch (err) { content.innerHTML = `<div class="error-box">載入失敗：${esc(err.message)}</div>`; }
+    }
+
+    async function issueCode(id) {
+        try {
+            const r = await apiFetch(`/api/liff/coach/students/${id}/binding-code`, DEV_LINE_USER_ID, { method: "POST" });
+            document.getElementById(`code-${id}`).innerHTML = `<p class="hint">綁定碼（30 分鐘內有效，請轉告學員本人）</p><div class="code">${esc(r.code)}</div>`;
+        } catch (err) { msg(`<div class="error-box">${esc(err.message)}</div>`); }
+    }
+
+    async function link(id, profileId, name) {
+        if (!confirm(`確認這個 LINE 帳號就是 ${name} 本人？連結後他就能看到自己的合約與 InBody。`)) return;
+        try {
+            await apiFetch(`/api/liff/coach/students/${id}/link`, DEV_LINE_USER_ID, { method: "POST", body: JSON.stringify({ profile_id: Number(profileId) }) });
+            msg(`<div class="success-toast">✓ 已幫 ${esc(name)} 綁定</div>`);
+            load();
+        } catch (err) { msg(`<div class="error-box">${esc(err.message)}</div>`); }
+    }
+
+    load();
+</script>
+</body>
+</html>

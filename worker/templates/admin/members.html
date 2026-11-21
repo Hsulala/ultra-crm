@@ -7,18 +7,21 @@
 <div class="panel">
     <h2>待核對的 LINE 登記（{{ pending | length }}）</h2>
     <p class="hint">這些人用 LINE 自己登記了姓名與手機（還不是會員，只能看自己的體驗課預約）。請確認是本人後選擇對應的會員並按「連結」，LINE 選單就會換成他的身分版；不是店內會員的請按「略過」。</p>
+    <p><button class="primary" onclick="linkSuggested()">一次連結「姓名或編號明確對到唯一一位」的人</button></p>
     <table>
-        <thead><tr><th>登記姓名</th><th>手機</th><th>登記時間</th><th>連到會員</th><th></th></tr></thead>
+        <thead><tr><th>LINE</th><th>登記姓名</th><th>手機</th><th>填的編號</th><th>登記時間</th><th>連到會員</th><th></th></tr></thead>
         <tbody>
         {% for p in pending %}
         <tr>
-            <td>{{ p.name }}</td>
+            <td>{% if p.picture_url %}<img src="{{ p.picture_url }}" alt="" style="width:28px;height:28px;border-radius:50%;vertical-align:middle;margin-right:6px;">{% endif %}{{ p.display_name or "—" }}</td>
+            <td>{{ p.name }}{% if p.same_name == 0 %} <span class="pill idle">找不到同名學員</span>{% elif p.same_name > 1 and not p.hint_ok %} <span class="pill idle">有 {{ p.same_name }} 位同名</span>{% endif %}</td>
             <td>{{ p.phone }}</td>
+            <td>{{ p.member_hint or "—" }}{% if p.hint_ok %} <span class="pill ok">編號相符</span>{% endif %}</td>
             <td>{{ p.created_at[:16] | replace("T", " ") }}</td>
             <td>
                 <select id="link-{{ p.id }}">
                     <option value="">選擇會員…</option>
-                    {% for m in linkable %}<option value="{{ m.id }}"{% if m.name == p.name %} selected{% endif %}>{{ m.name }}（{{ m.member_no }}）</option>{% endfor %}
+                    {% for m in linkable %}<option value="{{ m.id }}"{% if m.id == p.suggested_id %} selected{% endif %}>{{ m.name }}（{{ m.member_no }}）</option>{% endfor %}
                 </select>
             </td>
             <td>
@@ -219,6 +222,12 @@
         if (!confirm("確認這位 LINE 使用者就是所選的會員本人？連結後他就能看到該會員的合約與 InBody。")) return;
         const res = await fetch(`/admin/line-profiles/${id}/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ member_id: Number(memberId) }) });
         if (res.ok) location.reload(); else { const b = await res.json().catch(() => ({})); alert(typeof b.detail === "string" ? b.detail : "連結失敗"); }
+    }
+    async function linkSuggested() {
+        if (!confirm("將自動連結「同名只有一位學員」或「會員編號相符」的登記；同名多位、對不到的不會動，留給你手動處理。要執行嗎？")) return;
+        const res = await fetch("/admin/line-profiles/link-suggested", { method: "POST" });
+        const b = await res.json().catch(() => ({}));
+        if (res.ok) { alert(`已連結 ${b.linked} 筆，還有 ${b.left} 筆需要人工處理`); location.reload(); } else alert("批次連結失敗");
     }
     async function dismissProfile(id) {
         if (!confirm("略過這筆登記？對方的體驗課預約查詢也會一併失效，之後可以重新登記。")) return;

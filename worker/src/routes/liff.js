@@ -12,8 +12,8 @@ import { cardToken, membershipActive, visitSummary } from '../services/checkins.
 import { recordsOfMember } from '../services/inbody.js';
 import { fileLinks } from './inbody.js';
 import { sessionsOfContract, setSignin, signinList, venueTicketSummary } from '../services/signin.js';
-import { profileOf, profileOut, registerProfile, trialsForProfile } from '../services/profiles.js';
-import { MEMBER_KIND_SQL, expireStaleCodes, memberKind, publishedSchedule, redeemBindingCode, scheduleOut, submitUnavailability } from '../services/people.js';
+import { coachStudents, isCoachStudent, linkProfileToMember, profileOf, profileOut, registerProfile, trialsForProfile } from '../services/profiles.js';
+import { MEMBER_KIND_SQL, bindingCodeOut, expireStaleCodes, generateBindingCode, memberKind, publishedSchedule, redeemBindingCode, scheduleOut, submitUnavailability } from '../services/people.js';
 
 export const liff = new Hono();
 
@@ -26,9 +26,35 @@ liff.post('/binding/redeem', async (c) => {
 
 // LINE 自助登記（訪客）：姓名＋手機。只建立「這個 LINE 帳號自稱是誰」，不會連到會員；會員身分由櫃檯核對
 liff.post('/profile/register', async (c) => {
-  const p = parseBody(await readJson(c), { name: 'str', phone: 'str' });
-  const profile = await registerProfile(c.get('db'), { lineUserId: await lineUserId(c), name: p.name, phone: p.phone });
+  const p = parseBody(await readJson(c), { name: 'str', phone: 'str', display_name: 'str?', picture_url: 'str?', member_hint: 'str?' });
+  const profile = await registerProfile(c.get('db'), { lineUserId: await lineUserId(c), name: p.name, phone: p.phone, displayName: p.display_name, pictureUrl: p.picture_url, memberHint: p.member_hint });
   return c.json({ status: 'success', ...profileOut(profile) });
+});
+
+// 教練：幫自己的學員綁定。名單只含「有跟自己簽合約、還沒綁 LINE」的學員
+liff.get('/coach/students', async (c) => {
+  const coach = await requireMemberRole(c, 'coach');
+  return c.json(await coachStudents(c.get('db'), coach.id));
+});
+liff.post('/coach/students/:id/binding-code', async (c) => {
+  const coach = await requireMemberRole(c, 'coach');
+  const db = c.get('db');
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id) || !await isCoachStudent(db, coach.id, id)) fail(403, '只能幫自己的學員綁定');
+  if ((await db.first('SELECT line_user_id FROM members WHERE id = ?', id))?.line_user_id) fail(400, '這位學員已經綁定 LINE');
+  return c.json(bindingCodeOut(await generateBindingCode(db, { memberId: id, createdByMemberId: coach.id })));
+});
+liff.post('/coach/students/:id/link', async (c) => {
+  const coach = await requireMemberRole(c, 'coach');
+  const p = parseBody(await readJson(c), { profile_id: 'int' });
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id)) fail(404, '找不到這位學員');
+  // 登記姓名必須跟學員同名，教練才能連結（避免用別人的登記亂連）
+  const profile = await c.get('db').first('SELECT name FROM line_profiles WHERE id = ?', p.profile_id);
+  const student = await c.get('db').first('SELECT name FROM members WHERE id = ?', id);
+  if (!profile || !student || profile.name.replace(/\s+/g, '').toLowerCase() !== student.name.replace(/\s+/g, '').toLowerCase()) fail(400, '登記姓名與學員不符');
+  await linkProfileToMember(c.get('db'), c.env, { profileId: p.profile_id, memberId: id, by: { coachId: coach.id } });
+  return c.json({ status: 'success' });
 });
 
 liff.get('/contracts/mine', async (c) => {

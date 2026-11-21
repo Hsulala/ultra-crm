@@ -31,15 +31,15 @@ export const MEMBER_KIND_SQL = `CASE WHEN m.role = 'coach' THEN 'coach'
   ELSE 'student' END`;
 export const memberKind = async (db, memberId) => (await db.first(`SELECT ${MEMBER_KIND_SQL} AS kind FROM members m WHERE m.id = ?`, memberId))?.kind ?? null;
 
-export async function generateBindingCode(db, { memberId = null, venueCoachId = null, createdByAdminId = null }) {
+export async function generateBindingCode(db, { memberId = null, venueCoachId = null, createdByAdminId = null, createdByMemberId = null }) {
   if ((memberId == null) === (venueCoachId == null)) throw new BindingError('member_id 跟 venue_coach_id 必須恰好指定一個');
   const target = memberId != null ? ['member_id', memberId] : ['venue_coach_id', venueCoachId];
   const expires = isoUtc(new Date(nowMs() + BINDING_CODE_TTL_MINUTES * 60_000));
   // 同一個對象還有其他有效碼就先作廢，再建新的（同一批寫入）
   const [, inserted] = await db.batch([
     db.prep(`UPDATE binding_codes SET status = 'revoked', updated_at = ${NOW_SQL} WHERE status = 'active' AND ${target[0]} = ?`, [target[1]]),
-    db.prep(`INSERT INTO binding_codes (code, member_id, venue_coach_id, status, expires_at, created_by_admin_id) VALUES (?, ?, ?, 'active', ?, ?) RETURNING *`,
-      [randomCode(), memberId, venueCoachId, expires, createdByAdminId]),
+    db.prep(`INSERT INTO binding_codes (code, member_id, venue_coach_id, status, expires_at, created_by_admin_id, created_by_member_id) VALUES (?, ?, ?, 'active', ?, ?, ?) RETURNING *`,
+      [randomCode(), memberId, venueCoachId, expires, createdByAdminId, createdByMemberId]),
   ]);
   return inserted.results[0];
 }

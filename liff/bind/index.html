@@ -56,6 +56,8 @@
             <input type="text" id="p-name" maxlength="30" placeholder="與預約體驗課時留的姓名相同" value="${profile ? profile.name : ""}">
             <label for="p-phone">手機號碼</label>
             <input type="tel" id="p-phone" inputmode="tel" maxlength="16" placeholder="09xxxxxxxx" value="${profile ? profile.phone : ""}">
+            <label for="p-hint">會員編號或卡號（選填）</label>
+            <input type="text" id="p-hint" maxlength="30" placeholder="已是學員的話可填，幫助櫃檯更快核對">
             <p class="hint">姓名與手機要和預約體驗課時留給店家的相同，才查得到您的預約。按下「登記」，即表示你同意本館蒐集並保存你的姓名與手機，僅供預約與身分核對使用。</p>
             <button class="primary" id="register">${profile ? "更新登記資料" : "登記"}</button>
         </div>
@@ -77,7 +79,11 @@
         if (!name || !phone) { showMessage(`<div class="error-box">請填寫姓名與手機號碼</div>`); return; }
         btn.disabled = true; btn.textContent = "登記中...";
         try {
-            const r = await apiFetch("/api/liff/profile/register", DEV_LINE_USER_ID, { method: "POST", body: JSON.stringify({ name, phone }) });
+            // LINE 暱稱與大頭貼：給櫃檯／教練辨認；取不到（本機、沒授權）就略過
+            let display_name = null, picture_url = null;
+            try { if (LIFF_ID) { await initLiff(); const lp = await liff.getProfile(); display_name = lp.displayName; picture_url = lp.pictureUrl || null; } } catch (e) { /* 略過 */ }
+            const member_hint = document.getElementById("p-hint").value.trim() || null;
+            const r = await apiFetch("/api/liff/profile/register", DEV_LINE_USER_ID, { method: "POST", body: JSON.stringify({ name, phone, display_name, picture_url, member_hint }) });
             if (!r) return;
             showMessage(`<div class="success-toast">✓ 登記完成</div>`);
             document.getElementById("content").innerHTML = renderProfile(r);
