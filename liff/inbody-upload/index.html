@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<title>InBody 上傳</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<link rel="stylesheet" href="../shared.css">
+<style>
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .pick { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 10px 14px; margin-top: 8px; border: 2px solid var(--ink); border-radius: 14px; background: #fff; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; text-align: left; }
+    .pick small { color: var(--muted); font-weight: 700; font-size: 12px; }
+    .tag { font-size: 11px; font-weight: 800; padding: 1px 8px; border-radius: 999px; border: 1.5px solid var(--ink); margin-left: 6px; background: var(--accent-soft); }
+    input[type=text], input[type=number], input[type=date], input[type=search] { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 2px solid var(--ink); border-radius: 10px; font: inherit; font-size: 16px; background: #fff; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+    .grid label, .lbl { font-size: 12px; font-weight: 800; color: var(--muted); display: block; margin-bottom: 2px; }
+    .grid input.ai { background: #ffe9d6; }
+    .btn { padding: 10px 18px; border: 2.5px solid var(--ink); border-radius: 999px; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; background: #fff; box-shadow: 3px 3px 0 var(--ink); }
+    .btn.go { background: var(--accent); color: #fff; width: 100%; margin-top: 14px; }
+    .btn:disabled { opacity: .5; }
+    #preview { max-width: 100%; border: 2px solid var(--ink); border-radius: 12px; margin-top: 10px; display: none; }
+    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+    .stat { border: 2px solid var(--ink); border-radius: 14px; padding: 8px 12px; background: var(--accent-soft); }
+    .stat .k { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .stat .v { font: italic 800 30px/1.1 "Barlow Condensed", sans-serif; }
+    .stat .v small { font: 700 12px "Noto Sans TC", sans-serif; color: var(--muted); margin-left: 3px; }
+    .stat .d { font-size: 13px; font-weight: 800; }
+</style>
+</head>
+<body>
+<div class="page">
+    <div class="header">
+        <span class="eyebrow">INBODY</span>
+        <h1>InBody 上傳</h1>
+        <p>選學員、拍報告、確認數字，送出後可直接給學員看</p>
+    </div>
+    <div id="msg"></div>
+    <div id="content"><div class="loading">載入中...</div></div>
+</div>
+
+<script src="../shared.js"></script>
+<script>
+    const DEV_LINE_USER_ID = "dev-coach-1";
+    // good：往上變好 1、往下變好 -1、不評價 0
+    const FIELDS = [
+        { key: "weight", label: "體重", unit: "kg", good: 0 },
+        { key: "skeletal_muscle", label: "骨骼肌重", unit: "kg", good: 1 },
+        { key: "body_fat_mass", label: "體脂肪重", unit: "kg", good: -1 },
+        { key: "body_fat_pct", label: "體脂肪率", unit: "%", good: -1 },
+        { key: "bmi", label: "BMI", unit: "", good: 0 },
+        { key: "bmr", label: "基礎代謝率", unit: "kcal", good: 1 },
+        { key: "visceral_fat", label: "內臟脂肪等級", unit: "", good: -1 },
+        { key: "inbody_score", label: "InBody 分數", unit: "分", good: 1 },
+        { key: "body_water", label: "身體水分", unit: "L", good: 0 },
+    ];
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    const has = (v) => v !== null && v !== undefined;
+    const api = (path, opt) => apiFetch(path, DEV_LINE_USER_ID, opt);
+    const msg = (html) => { document.getElementById("msg").innerHTML = html; };
+    const today = () => new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    const content = document.getElementById("content");
+    let student = null, imageBase64 = null, timer = null;
+
+    // ---- 步驟 1：選學員（預設列出自己的學員；搜尋可找其他啟用中的會員）----
+    function showPicker() {
+        student = null; imageBase64 = null; msg("");
+        content.innerHTML = `<div class="card">
+            <div class="card-title">選學員</div>
+            <input type="search" id="q" placeholder="搜尋姓名或會員編號（可找純會籍會員）">
+            <div id="list"><div class="loading">載入中...</div></div></div>`;
+        document.getElementById("q").addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => loadList(e.target.value.trim()), 250); });
+        loadList("");
+    }
+    async function loadList(q) {
+        const list = document.getElementById("list");
+        try {
+            const rows = await api("/api/liff/inbody/coach/students" + (q ? "?q=" + encodeURIComponent(q) : ""));
+            if (!rows) return;
+            list.innerHTML = rows.length ? rows.map((m) => `<button class="pick" data-id="${m.id}"><span>${esc(m.name)}${m.mine ? "" : '<span class="tag">非我的學員</span>'}${m.bound ? "" : '<span class="tag">未綁 LINE</span>'}</span><small>${esc(m.member_no)}</small></button>`).join("")
+                : `<p class="hint">${q ? "找不到符合的會員" : "目前沒有你的學員，可用上方搜尋找會員"}</p>`;
+            list.querySelectorAll("[data-id]").forEach((b, i) => b.addEventListener("click", () => { student = rows[i]; showForm(); }));
+        } catch (err) { list.innerHTML = `<div class="error-box">載入失敗：${esc(err.message)}</div>`; }
+    }
+
+    // ---- 步驟 2：拍照、確認數字 ----
+    function showForm() {
+        content.innerHTML = `<div class="card">
+            <div class="row"><div class="card-title">${esc(student.name)}　<small>${esc(student.member_no)}</small></div><button class="btn" id="back" style="padding:4px 12px;font-size:13px;">換人</button></div>
+            ${student.bound ? "" : '<p class="hint">這位學員還沒綁定 LINE，資料會先存起來，綁定後他就看得到。</p>'}
+            <input type="file" id="photo" accept="image/*" capture="environment" style="margin:10px 0;">
+            <img id="preview" alt="報告照片">
+            <p class="hint" id="ai-status">拍下 InBody 報告，系統會嘗試自動讀出數字；也可以直接手動輸入。</p>
+            <label class="lbl">測量日期</label>
+            <input type="date" id="date" value="${today()}">
+            <div class="grid">${FIELDS.map((f) => `<div><label>${f.label}${f.unit ? "（" + f.unit + "）" : ""}</label><input type="number" inputmode="decimal" step="any" id="v-${f.key}"></div>`).join("")}</div>
+            <label class="lbl" style="margin-top:10px;">備註（選填）</label>
+            <input type="text" id="note" maxlength="200">
+            <button class="btn go" id="save">確認送出</button>
+        </div>`;
+        document.getElementById("back").addEventListener("click", showPicker);
+        document.getElementById("photo").addEventListener("change", onPhoto);
+        document.getElementById("save").addEventListener("click", save);
+    }
+
+    // 縮成長邊 1600px 以內的 JPEG（上限約 1MB）
+    async function toJpegBase64(file) {
+        let bitmap;
+        try { bitmap = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+        catch (e) { bitmap = await new Promise((ok, no) => { const img = new Image(); img.onload = () => ok(img); img.onerror = no; img.src = URL.createObjectURL(file); }); }
+        for (const [maxSide, quality] of [[1600, 0.72], [1400, 0.62], [1200, 0.55], [1000, 0.5]]) {
+            const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
+            canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            const blob = await new Promise((ok) => canvas.toBlob(ok, "image/jpeg", quality));
+            if (blob && blob.size <= 900000) {
+                const buf = new Uint8Array(await blob.arrayBuffer());
+                let bin = ""; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+                return btoa(bin);
+            }
+        }
+        throw new Error("照片壓縮後還是太大，請重新拍攝");
+    }
+
+    async function onPhoto(e) {
+        const file = e.target.files[0]; if (!file) return;
+        const status = document.getElementById("ai-status");
+        try {
+            imageBase64 = await toJpegBase64(file);
+            const img = document.getElementById("preview"); img.src = "data:image/jpeg;base64," + imageBase64; img.style.display = "block";
+        } catch (err) { imageBase64 = null; msg(`<div class="error-box">${esc(err.message || "照片讀取失敗")}</div>`); return; }
+        msg(""); status.textContent = "讀取數字中，請稍候...";
+        try {
+            const r = await api("/api/liff/inbody/coach/extract", { method: "POST", body: JSON.stringify({ image_base64: imageBase64 }) });
+            if (!r) return;
+            if (!r.enabled) { status.textContent = "請照報告輸入數字，沒有的欄位留空。"; return; }
+            if (r.error) { status.textContent = r.error; return; }
+            for (const f of FIELDS) { const el = document.getElementById("v-" + f.key); if (has(r.values[f.key])) { el.value = r.values[f.key]; el.classList.add("ai"); } }
+            if (r.measured_on) document.getElementById("date").value = r.measured_on;
+            status.textContent = "已自動讀出數字（橘色底），請對照照片逐項確認，讀不出的格子請手動補上。";
+        } catch (err) { status.textContent = "自動讀取失敗，請手動輸入：" + err.message; }
+    }
+
+    async function save() {
+        const btn = document.getElementById("save");
+        const body = { member_id: student.id, measured_on: document.getElementById("date").value, note: document.getElementById("note").value || null, image_base64: imageBase64 };
+        for (const f of FIELDS) { const v = document.getElementById("v-" + f.key).value; body[f.key] = v === "" ? null : Number(v); }
+        btn.disabled = true; msg("");
+        try {
+            const r = await api("/api/liff/inbody/coach/records", { method: "POST", body: JSON.stringify(body) });
+            if (r) showResult(r);
+        } catch (err) { msg(`<div class="error-box">${esc(err.message)}</div>`); btn.disabled = false; }
+    }
+
+    // ---- 步驟 3：本次數值＋和上次比較（給學員看）----
+    function diff(f, cur, prev) {
+        if (!prev || !has(prev[f.key])) return "";
+        const d = Math.round((cur - prev[f.key]) * 10) / 10;
+        if (d === 0) return '<div class="d" style="color:var(--muted)">與上次相同</div>';
+        const color = f.good === 0 ? "var(--muted)" : (d * f.good > 0 ? "#1a8f4c" : "#c4452d");
+        return `<div class="d" style="color:${color}">${d > 0 ? "▲" : "▼"} ${Math.abs(d)}　<span style="font-weight:700;color:var(--muted)">上次 ${prev[f.key]}</span></div>`;
+    }
+    function showResult(r) {
+        const rec = r.record, prev = r.previous;
+        const stats = FIELDS.filter((f) => has(rec[f.key])).map((f) => `<div class="stat"><div class="k">${f.label}</div><div class="v">${rec[f.key]}<small>${f.unit}</small></div>${diff(f, rec[f.key], prev)}</div>`).join("");
+        const note = prev ? `與 ${esc(prev.measured_on)} 的紀錄比較（綠色＝往好的方向）` : (r.mine ? "這是第一次紀錄，之後就能比較" : "僅顯示本次數值");
+        content.innerHTML = `<div class="card">
+            <div class="success-toast">✓ 已儲存</div>
+            <div class="card-title" style="margin-top:8px;">${esc(r.member.name)}　${esc(rec.measured_on)}</div>
+            <p class="hint">${note}${r.member.bound ? "" : "　學員綁定 LINE 後就看得到"}</p>
+            <div class="stat-grid">${stats || '<p class="hint">只有儲存報告照片，沒有輸入數字</p>'}</div>
+            ${rec.note ? `<p class="hint">備註：${esc(rec.note)}</p>` : ""}
+            <button class="btn go" id="again">再幫下一位上傳</button>
+        </div>`;
+        document.getElementById("again").addEventListener("click", showPicker);
+    }
+
+    showPicker();
+</script>
+</body>
+</html>

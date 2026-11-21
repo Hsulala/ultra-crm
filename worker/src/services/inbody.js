@@ -84,11 +84,11 @@ export async function recentRecords(db, user, limit = 40) {
 /** 學員自己的紀錄（新的在前） */
 export const recordsOfMember = (db, memberId) => db.all(`SELECT ${COLS} FROM inbody_records r WHERE r.member_id = ? ORDER BY r.measured_on DESC, r.id DESC`, memberId);
 
-export async function createRecord(db, { memberId, measuredOn, values, note, image, adminId }) {
+export async function createRecord(db, { memberId, measuredOn, values, note, image, adminId, byMemberId }) {
   if (!isDate(measuredOn)) throw new HttpError(400, '測量日期不正確');
   if (values.weight === null && values.body_fat_pct === null && values.skeletal_muscle === null && !image) throw new HttpError(400, '至少要填體重、體脂肪率或骨骼肌重其中一項，或附上照片');
-  const cols = ['member_id', 'measured_on', ...FIELDS.map((f) => f.key), 'note', 'has_image', 'uploaded_by_admin_id'];
-  const args = [memberId, measuredOn, ...FIELDS.map((f) => values[f.key]), note?.trim() || null, image ? 1 : 0, adminId ?? null];
+  const cols = ['member_id', 'measured_on', ...FIELDS.map((f) => f.key), 'note', 'has_image', 'uploaded_by_admin_id', 'uploaded_by_member_id'];
+  const args = [memberId, measuredOn, ...FIELDS.map((f) => values[f.key]), note?.trim() || null, image ? 1 : 0, adminId ?? null, byMemberId ?? null];
   const stmts = [db.prep(`INSERT INTO inbody_records (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, args)];
   if (image) {
     // 同一批寫入：緊接著用 last_insert_rowid() 取剛剛那筆的 id
@@ -106,6 +106,35 @@ export async function imageOf(db, recordId) {
 }
 
 export const deleteRecord = (db, id) => db.batch([db.prep('DELETE FROM inbody_images WHERE record_id = ?', [id]), db.prep('DELETE FROM inbody_records WHERE id = ?', [id])]);
+
+// ---------- 教練在 LINE 上傳（LIFF）----------
+// 兩個可調整的設定（wrangler.jsonc 的 vars，改完重新部署即可，不用改程式）：
+//   INBODY_COACH_SCOPE   = any（預設）：教練可選自己的學員＋任何啟用中的會員（代純會籍會員 key-in）／ mine：只能選自己的學員
+//   INBODY_COACH_HISTORY = mine（預設）：只有自己的學員才顯示上次紀錄做比較 ／ all：任何人都顯示
+export const coachScope = (env) => (env.INBODY_COACH_SCOPE === 'mine' ? 'mine' : 'any');
+export const coachHistory = (env) => (env.INBODY_COACH_HISTORY === 'all' ? 'all' : 'mine');
+
+const MEMBER_ROLE_CLAUSE = "(m.role IS NULL OR m.role = 'student')";
+const MINE_SQL = 'EXISTS (SELECT 1 FROM contract_members cm JOIN contracts c ON c.id = cm.contract_id WHERE cm.member_id = m.id AND c.coach_id = ?)';
+
+export async function coachPickList(db, env, coachId, q) {
+  const base = `SELECT m.id, m.name, m.member_no, (m.line_user_id IS NOT NULL) AS bound, ${MINE_SQL} AS mine FROM members m WHERE m.is_active = 1 AND ${MEMBER_ROLE_CLAUSE}`;
+  const any = coachScope(env) === 'any';
+  let rows;
+  if (q && any) rows = await db.all(`${base} AND (m.name LIKE ? OR m.member_no LIKE ?) ORDER BY mine DESC, m.name LIMIT 20`, coachId, `%${q}%`, `%${q}%`);
+  else if (q) rows = await db.all(`${base} AND ${MINE_SQL} AND (m.name LIKE ? OR m.member_no LIKE ?) ORDER BY m.name LIMIT 20`, coachId, coachId, `%${q}%`, `%${q}%`);
+  else rows = await db.all(`${base} AND ${MINE_SQL} ORDER BY m.name LIMIT 200`, coachId, coachId);
+  return rows.map((r) => ({ id: r.id, name: r.name, member_no: r.member_no, bound: !!r.bound, mine: !!r.mine }));
+}
+
+export const isPickableMember = (db, memberId) =>
+  db.first(`SELECT m.id FROM members m WHERE m.id = ? AND m.is_active = 1 AND ${MEMBER_ROLE_CLAUSE}`, memberId);
+
+/** 這筆之前最近的一筆（同日以較小 id 為前） */
+export const previousRecord = (db, memberId, measuredOn, beforeId) =>
+  db.first(`SELECT ${COLS} FROM inbody_records r WHERE r.member_id = ? AND r.id != ? AND (r.measured_on < ? OR (r.measured_on = ? AND r.id < ?)) ORDER BY r.measured_on DESC, r.id DESC LIMIT 1`, memberId, beforeId, measuredOn, measuredOn, beforeId);
+
+export const recordById = (db, id) => db.first(`SELECT ${COLS} FROM inbody_records r WHERE r.id = ?`, id);
 
 // ---------- AI 讀數字（選用：有設定 ANTHROPIC_API_KEY 才啟用）----------
 const PROMPT = `這是一張 InBody 體組成分析報告（紙本照片或截圖）。請讀出下列欄位，只回傳一個 JSON 物件，不要有其他文字：

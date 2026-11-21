@@ -30,6 +30,7 @@ export const richMenuConfig = {
     { key: 'liff_my_bookings', label: '我的預約（教練）', uri: uri('my-bookings') },
     { key: 'liff_my_courses', label: '我的課程（接下來的課＋合約與上課日期）', uri: uri('my-courses') },
     { key: 'liff_inbody', label: 'InBody 體測紀錄', uri: uri('inbody') },
+    { key: 'liff_inbody_upload', label: 'InBody 上傳（教練）', uri: uri('inbody-upload') },
     { key: 'liff_my_contracts', label: '合約與歷年上課日期（舊，建議改用「我的課程」）', uri: uri('my-contracts') },
     { key: 'liff_tickets', label: '我的票券（場租學員）', uri: uri('tickets') },
     { key: 'liff_checkin', label: '今天的學生（教練簽到）', uri: uri('checkin') },

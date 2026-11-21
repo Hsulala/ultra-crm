@@ -216,3 +216,59 @@ test('刪除有進館或 InBody 紀錄的會員 → 改成停用，不會因為�
     assert.equal(sql.prepare('SELECT count(*) AS n FROM inbody_records').get().n, 1);
   } finally { setClock(null); }
 });
+
+test('教練 LIFF 上傳 InBody：選人範圍、比較只限自己學員、未綁定學員之後看得到、設定可調', async () => {
+  const { call, liff, sql } = setup();
+  setClock(() => NOON);
+  try {
+    assert.equal((await liff('line-3', '/api/liff/inbody/coach/students')).status, 403); // 只有教練
+    sql.exec("UPDATE members SET line_user_id = 'line-nick' WHERE id = 1");
+    sql.exec("INSERT INTO members (member_no, name, role) VALUES ('UF0009', '戊未綁定', 'student')");
+    sql.exec('INSERT INTO contract_members (contract_id, member_id) VALUES (1, 7)'); // NICK 的學員，尚未綁 LINE
+    const nick = (path, opt = {}) => liff('line-nick', path, opt);
+    assert.deepEqual((await nick('/api/liff/inbody/coach/students')).data.map((m) => m.name), ['丙學員', '戊未綁定']);
+    const found = (await nick('/api/liff/inbody/coach/students?q=會員')).data;
+    assert.deepEqual(found.map((m) => [m.name, m.mine]), [['甲會員', false]]);
+    const body = { measured_on: '2026-10-20', weight: 62.4, body_fat_pct: 22.3 };
+    const post = (extra) => nick('/api/liff/inbody/coach/records', { method: 'POST', json: { ...body, ...extra } });
+    assert.equal((await post({ member_id: 5, weight: 1000 })).status, 400);
+    assert.equal((await post({ member_id: 999 })).status, 404);
+    assert.equal((await post({ member_id: 5 })).data.previous, null);
+    const second = (await post({ member_id: 5, measured_on: '2026-10-27', weight: 61.2, image_base64: FAKE_B64 })).data;
+    assert.equal(second.previous.weight, 62.4);
+    assert.equal(second.mine, true);
+    assert.equal(sql.prepare('SELECT uploaded_by_member_id AS u FROM inbody_records WHERE id = ?').get(second.id).u, 1);
+    // 純會籍會員代 key-in：可儲存，預設不回傳歷史比較
+    await post({ member_id: 3, measured_on: '2026-10-01' });
+    const other = (await post({ member_id: 3 })).data;
+    assert.equal(other.mine, false);
+    assert.equal(other.previous, null);
+    // 還沒綁 LINE 的學員可上傳；綁定後看得到
+    assert.equal((await post({ member_id: 7 })).data.member.bound, false);
+    sql.exec("UPDATE members SET line_user_id = 'line-7' WHERE id = 7");
+    assert.equal((await liff('line-7', '/api/liff/inbody/mine')).data.length, 1);
+    assert.equal((await liff('line-3', '/api/liff/inbody/mine')).data.length, 2);
+    // 教練沒有刪除入口
+    assert.equal((await nick('/api/liff/inbody/coach/records/1/delete', { method: 'POST', json: {} })).status, 404);
+    // 已停用的會員不能選
+    sql.exec('UPDATE members SET is_active = 0 WHERE id = 3');
+    assert.equal((await post({ member_id: 3 })).status, 404);
+  } finally { setClock(null); }
+});
+
+test('教練 LIFF 上傳 InBody：INBODY_COACH_SCOPE=mine 只能選自己的學員；HISTORY=all 可看任何人的上次', async () => {
+  const { env, liff, sql } = setup();
+  setClock(() => NOON);
+  try {
+    sql.exec("UPDATE members SET line_user_id = 'line-nick' WHERE id = 1");
+    const nick = (path, opt = {}) => liff('line-nick', path, opt);
+    const post = (id, day) => nick('/api/liff/inbody/coach/records', { method: 'POST', json: { member_id: id, measured_on: day, weight: 60 } });
+    env.INBODY_COACH_HISTORY = 'all';
+    await post(3, '2026-10-01');
+    assert.equal((await post(3, '2026-10-02')).data.previous.measured_on, '2026-10-01');
+    env.INBODY_COACH_SCOPE = 'mine';
+    assert.deepEqual((await nick('/api/liff/inbody/coach/students?q=學員')).data.map((m) => m.name), ['丙學員']); // 丁、甲不是他的
+    assert.equal((await post(3, '2026-10-03')).status, 403);
+    assert.equal((await post(5, '2026-10-03')).status, 200);
+  } finally { setClock(null); }
+});
