@@ -25,8 +25,9 @@
 <script>
     const DEV_LINE_USER_ID = "dev-student-1";
     const PAGES = {
-        student: [["會員卡", "card/"], ["我的課程", "my-contracts/"], ["上課記錄", "class-records/"]],
-        coach: [["我的預約", "my-bookings/"], ["教練預約", "booking/"]],
+        student: [["會員卡", "card/"], ["合約", "my-contracts/"]],
+        coach: [["今天的學生", "checkin/"], ["我的預約", "my-bookings/"], ["教練預約", "booking/"]],
+        venue_student: [["會員卡", "card/"], ["我的票券", "tickets/"]],
         venue_coach: [],
     };
 
@@ -45,9 +46,9 @@
                 content.innerHTML = `<a class="card menu-link" href="bind/">會員／教練綁定<span>→</span></a>`;
                 return;
             }
-            const roleName = { student: "學員", coach: "教練", venue_coach: "場租教練" }[me.role] || "";
+            const roleName = me.kind === "venue_student" ? "場租學員" : { student: "學員", coach: "教練", venue_coach: "場租教練" }[me.role] || "";
             document.getElementById("who").textContent = `${me.name}（${roleName}）`;
-            const links = PAGES[me.role] || [];
+            const links = PAGES[me.kind === "venue_student" ? "venue_student" : me.role] || [];
             content.innerHTML = links.length
                 ? links.map(([label, href]) => `<a class="card menu-link" href="${href}">${label}<span>→</span></a>`).join("")
                 : `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z"/></svg></div>目前沒有可使用的功能</div>`;

@@ -5,6 +5,7 @@ import { requireRole } from '../lib/auth.js';
 import { fail, parseBody, pathId, queryParam, readJson } from '../lib/http.js';
 import { taipeiToday } from '../lib/time.js';
 import { render } from '../render.js';
+import { refundSession } from '../services/signin.js';
 import { lapsedMembers, memberIdFromCardToken, recordCheckin, todayCheckins, trackingSince, visitHistory, visitSummary } from '../services/checkins.js';
 
 export const checkinRoutes = new Hono();
@@ -59,7 +60,9 @@ checkinRoutes.get('/member/:id', async (c) => {
 
 checkinRoutes.post('/:id/delete', async (c) => {
   await requireRole(c, 'manager');
-  const meta = await c.get('db').run('DELETE FROM checkins WHERE id = ?', pathId(c, 'id'));
+  const id = pathId(c, 'id');
+  await refundSession(c.get('db'), { checkinId: id }); // 場租學生這次入場扣的票退回去
+  const meta = await c.get('db').run('DELETE FROM checkins WHERE id = ?', id);
   if (!meta.changes) fail(404, '找不到這筆紀錄');
   return c.json({ status: 'deleted' });
 });

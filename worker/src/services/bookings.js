@@ -20,7 +20,7 @@ export async function pilatesUsage(db, slotDate, slotTime) {
   // 體驗課每人佔 1 個名額
   return db.value(`SELECT coalesce(sum(CASE WHEN (SELECT count(*) FROM contract_members cm WHERE cm.contract_id = b.contract_id) >= 2 THEN 2 ELSE 1 END), 0)
     + (SELECT count(*) FROM trial_bookings t WHERE t.area = 'pilates' AND t.slot_date = ?1 AND t.slot_start_time = ?2 AND t.status = 'booked')
-    FROM bookings b WHERE b.area = 'pilates' AND b.slot_date = ?1 AND b.slot_start_time = ?2 AND b.status = 'booked'`, slotDate, slotTime);
+    FROM bookings b WHERE b.area = 'pilates' AND b.slot_date = ?1 AND b.slot_start_time = ?2 AND b.status IN ('booked', 'completed')`, slotDate, slotTime);
 }
 
 /**
@@ -37,8 +37,8 @@ export async function createBooking(db, { contractId, slotDate, slotTime, area, 
   if (coachId == null) { coachId = contract.coach_id; venueCoachId = contract.venue_coach_id; }
 
   const existing = coachId != null
-    ? await db.first("SELECT id FROM bookings WHERE coach_id = ? AND slot_date = ? AND slot_start_time = ? AND status = 'booked' LIMIT 1", coachId, slotDate, slotTime)
-    : await db.first("SELECT id FROM bookings WHERE venue_coach_id = ? AND slot_date = ? AND slot_start_time = ? AND status = 'booked' LIMIT 1", venueCoachId, slotDate, slotTime);
+    ? await db.first("SELECT id FROM bookings WHERE coach_id = ? AND slot_date = ? AND slot_start_time = ? AND status IN ('booked', 'completed') LIMIT 1", coachId, slotDate, slotTime)
+    : await db.first("SELECT id FROM bookings WHERE venue_coach_id = ? AND slot_date = ? AND slot_start_time = ? AND status IN ('booked', 'completed') LIMIT 1", venueCoachId, slotDate, slotTime);
   if (existing) throw new BookingError('這位教練在這個時段已經有其他預約了');
   if (coachId != null && await db.first("SELECT id FROM trial_bookings WHERE coach_id = ? AND slot_date = ? AND slot_start_time = ? AND status = 'booked' LIMIT 1", coachId, slotDate, slotTime)) {
     throw new BookingError('這位教練在這個時段已經有體驗課了');
@@ -53,7 +53,7 @@ export async function createBooking(db, { contractId, slotDate, slotTime, area, 
 
   const capacityGuard = area === 'pilates'
     ? `AND (SELECT coalesce(sum(CASE WHEN (SELECT count(*) FROM contract_members cm WHERE cm.contract_id = b.contract_id) >= 2 THEN 2 ELSE 1 END), 0)
-         FROM bookings b WHERE b.area = 'pilates' AND b.slot_date = ?4 AND b.slot_start_time = ?5 AND b.status = 'booked')
+         FROM bookings b WHERE b.area = 'pilates' AND b.slot_date = ?4 AND b.slot_start_time = ?5 AND b.status IN ('booked', 'completed'))
        + (SELECT count(*) FROM trial_bookings t WHERE t.area = 'pilates' AND t.slot_date = ?4 AND t.slot_start_time = ?5 AND t.status = 'booked') + ${units} <= ${PILATES_CAPACITY}`
     : '';
   let row;
@@ -73,8 +73,13 @@ export async function createBooking(db, { contractId, slotDate, slotTime, area, 
 }
 
 export async function cancelBooking(db, id) {
-  const row = await db.first("UPDATE bookings SET status = 'cancelled', updated_at = strftime('%Y-%m-%dT%H:%M:%f000Z','now') WHERE id = ? RETURNING *", id);
-  if (!row) throw new BookingError('找不到這筆預約', 404);
+  // 已簽到（扣過堂）的不能直接取消，要先請教練改回「未簽」，堂數才會退回去
+  const row = await db.first("UPDATE bookings SET status = 'cancelled', updated_at = strftime('%Y-%m-%dT%H:%M:%f000Z','now') WHERE id = ? AND status IN ('booked', 'no_show') RETURNING *", id);
+  if (!row) {
+    const existing = await db.first('SELECT status FROM bookings WHERE id = ?', id);
+    if (existing?.status === 'completed') throw new BookingError('這堂課已經簽到、扣過堂數，請教練先改回「未簽」再取消');
+    throw new BookingError('找不到這筆預約', 404);
+  }
   return row;
 }
 
@@ -94,7 +99,7 @@ export async function createTrialBooking(db, p) {
   if (!name) throw new BookingError('請填體驗者姓名');
   const coach = await db.first("SELECT id, name FROM members WHERE id = ? AND role = 'coach' AND is_active = 1", p.coach_id);
   if (!coach) throw new BookingError('請選擇店內教練');
-  const busy = await db.first(`SELECT 1 FROM bookings WHERE coach_id = ?1 AND slot_date = ?2 AND slot_start_time = ?3 AND status = 'booked'
+  const busy = await db.first(`SELECT 1 FROM bookings WHERE coach_id = ?1 AND slot_date = ?2 AND slot_start_time = ?3 AND status IN ('booked', 'completed')
     UNION ALL SELECT 1 FROM trial_bookings WHERE coach_id = ?1 AND slot_date = ?2 AND slot_start_time = ?3 AND status = 'booked' LIMIT 1`, coach.id, p.slot_date, p.slot_start_time);
   if (busy) throw new BookingError(`${coach.name} 在這個時段已經有預約了`);
   if (area === 'pilates') {
@@ -181,11 +186,11 @@ const names = (members) => members.map((m) => m.name).join('、');
 export async function buildDayGrid(db, date) {
   const ACTIVE_COACHES = "SELECT id FROM members WHERE role = 'coach' AND is_active = 1";
   const RELEVANT = `SELECT id FROM contracts WHERE status = 'active' AND total_sessions > used_sessions AND (course_type = 'pilates' OR (course_type = 'strength' AND coach_id IN (${ACTIVE_COACHES})))
-    UNION SELECT contract_id FROM bookings WHERE slot_date = ?1 AND status = 'booked'`;
+    UNION SELECT contract_id FROM bookings WHERE slot_date = ?1 AND status <> 'cancelled'`;
   const [coaches, schedules, bookings, contracts, studentRows, venueRows, venueBookings, trials] = await db.many([
     ["SELECT * FROM members WHERE role = 'coach' AND is_active = 1 ORDER BY id"],
     ['SELECT * FROM schedules WHERE work_date = ? AND coach_id IS NOT NULL ORDER BY id', date],
-    ["SELECT * FROM bookings WHERE slot_date = ? AND status = 'booked' ORDER BY slot_start_time, id", date],
+    ["SELECT * FROM bookings WHERE slot_date = ? AND status <> 'cancelled' ORDER BY slot_start_time, id", date],
     [`SELECT * FROM contracts WHERE status = 'active' AND total_sessions > used_sessions AND (course_type = 'pilates' OR (course_type = 'strength' AND coach_id IN (${ACTIVE_COACHES}))) ORDER BY id`],
     [`SELECT cm.contract_id, m.* FROM contract_members cm JOIN members m ON m.id = cm.member_id WHERE cm.contract_id IN (${RELEVANT}) ORDER BY m.id`, date],
     ['SELECT id, name FROM venue_rental_coaches'],
@@ -210,7 +215,7 @@ export async function buildDayGrid(db, date) {
     const cells = {};
     for (const h of DAY_GRID_HOURS) {
       cells[h] = [
-        ...(strength.get(`${coach.id}|${h}`) ?? []).map((b) => ({ booking_id: b.id, kind: 'booking', label: names(students(b.contract_id)) })),
+        ...(strength.get(`${coach.id}|${h}`) ?? []).map((b) => ({ booking_id: b.id, kind: 'booking', status: b.status, label: names(students(b.contract_id)) })),
         ...trials.filter((t) => t.area === 'strength' && t.coach_id === coach.id && t.slot_start_time === h).map((t) => ({ booking_id: t.id, kind: 'trial', label: `【體驗】${t.customer_name}` })),
       ];
     }
@@ -246,7 +251,7 @@ export async function buildDayGrid(db, date) {
     pilatesCells[h] = (pilatesByHour.get(h) ?? []).map((b) => {
       const s = students(b.contract_id);
       const coachName = b.coach_id != null ? (coachNames.get(b.coach_id) ?? '?') : (venueNames.get(b.venue_coach_id) ?? '?');
-      return { booking_id: b.id, kind: 'booking', label: `${names(s)}／${coachName}${s.length >= 2 ? '(1對2)' : ''}` };
+      return { booking_id: b.id, kind: 'booking', status: b.status, label: `${names(s)}／${coachName}${s.length >= 2 ? '(1對2)' : ''}` };
     });
     for (const t of trials.filter((x) => x.area === 'pilates' && x.slot_start_time === h)) {
       pilatesCells[h].push({ booking_id: t.id, kind: 'trial', label: `【體驗】${t.customer_name}／${coachNames.get(t.coach_id) ?? '?'}` });

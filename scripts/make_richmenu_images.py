@@ -66,6 +66,27 @@ def drawn(kind):
         for dx in (-120, 0, 120):
             x = 416 + dx
             d.ellipse([(x - 36) * k, (222 - 36) * k, (x + 36) * k, (222 + 36) * k], fill=ORANGE)
+    elif kind == 'ticket':
+        # 票券：左右兩側有半圓缺口的長方形，中間一條橘色虛線，右側一顆橘色圓點
+        x0, y0, x1, y1 = 110, 110, 723, 425
+        d.rounded_rectangle([x0 * k, y0 * k, x1 * k, y1 * k], 40 * k, outline=BLACK, width=st)
+        mid = (y0 + y1) // 2
+        for side_x in (x0, x1):  # 缺口：用透明蓋掉，再補上黑色半圓邊
+            d.ellipse([(side_x - 46) * k, (mid - 46) * k, (side_x + 46) * k, (mid + 46) * k], fill=(0, 0, 0, 0), outline=None)
+        d.arc([(x0 - 46) * k, (mid - 46) * k, (x0 + 46) * k, (mid + 46) * k], 270, 90, fill=BLACK, width=st)
+        d.arc([(x1 - 46) * k, (mid - 46) * k, (x1 + 46) * k, (mid + 46) * k], 90, 270, fill=BLACK, width=st)
+        for y in range(y0 + 45, y1 - 30, 52):
+            d.rounded_rectangle([540 * k, y * k, 562 * k, (y + 28) * k], 8 * k, fill=ORANGE)
+        for ly, lx1 in ((205, 400), (265, 340), (325, 380)):
+            d.line([190 * k, ly * k, lx1 * k, ly * k], fill=BLACK, width=int(st * 0.55))
+    elif kind == 'checkin':
+        # 簽到清單：板夾加三行「勾＋線」，第一個勾是橘色
+        rr((190, 60, 643, 490), 46)
+        d.rounded_rectangle([cx - 90 * k, 30 * k, cx + 90 * k, 100 * k], 24 * k, fill=BLACK)
+        for i, y in enumerate((190, 290, 390)):
+            col = ORANGE if i == 0 else BLACK
+            d.line([(262 * k, (y + 4) * k), (290 * k, (y + 34) * k), (336 * k, (y - 28) * k)], fill=col, width=int(st * 0.75), joint='curve')
+            d.line([385 * k, (y + 4) * k, 585 * k, (y + 4) * k], fill=BLACK, width=int(st * 0.55))
     return img.resize((w, h), Image.LANCZOS)
 
 
@@ -80,26 +101,39 @@ ICONS = {
     'card': lambda: icon_from('通用.jpg', 0),
     'inbody': lambda: drawn('inbody'),
     'contact': lambda: drawn('contact'),
+    'ticket': lambda: drawn('ticket'),
+    'checkin': lambda: drawn('checkin'),
 }
 
 LABELS = {
-    'bind': 'MEMBER', 'website': 'WEBSITE', 'booking': 'BOOKING', 'contracts': 'HISTORY', 'records': 'CONTENT',
+    'bind': 'MEMBER', 'website': 'WEBSITE', 'booking': 'BOOKING', 'contracts': 'CONTRACT', 'records': 'CONTENT',
     'record': 'RECORD', 'my_bookings': 'MY BOOKING', 'card': 'MEMBER CARD', 'inbody': 'INBODY', 'contact': 'CONTACT',
+    'ticket': 'TICKET', 'checkin': 'CHECK-IN',
 }
 
 # 版型：(欄數, 列數)；每個身分是一個版型加上由左到右、由上到下的格子內容
 MENUS = {
     'default': ((2, 2), ['bind', 'booking', 'website', 'contact']),
-    'student': ((3, 2), ['contracts', 'booking', 'my_bookings', 'records', 'inbody', 'contact']),
+    'student': ((3, 2), ['card', 'contracts', 'booking', 'my_bookings', 'inbody', 'contact']),
     'membership': ((3, 2), ['card', 'booking', 'my_bookings', 'inbody', 'website', 'contact']),
-    'coach': ((2, 1), ['record', 'my_bookings']),
+    'coach': ((2, 1), ['checkin', 'my_bookings']),
     'venue_coach': ((2, 1), ['booking', 'my_bookings']),
+    'venue_student': ((3, 1), ['card', 'ticket', 'contact']),
 }
+# 只重做這幾張（沒列到的沿用原圖）；用法加第三個參數可指定，例如 student,coach
+ONLY = set(sys.argv[3].split(',')) if len(sys.argv) > 3 else set(MENUS)
 
 
-def label_layer(text, color, scale):
-    font = ImageFont.truetype(FONT, int(120 * scale), index=1)
-    box = font.getbbox(text)
+def label_layer(text, color, scale, max_width=None):
+    size = 120 * scale
+    while True:
+        font = ImageFont.truetype(FONT, int(size), index=1)
+        box = font.getbbox(text)
+        # 字太寬就縮小（含斜體的位移與左右留白），免得超出格子貼到邊
+        if max_width is None or (box[2] - box[0]) + 60 + (box[3] - box[1]) * 0.22 <= max_width or size < 40:
+            break
+        size *= 0.95
+    scale = size / 120
     pad = 30
     tw, th = box[2] - box[0] + pad * 2, box[3] - box[1] + pad * 2
     layer = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
@@ -114,6 +148,8 @@ def background():
 
 
 for identity, ((cols, rows), cells) in MENUS.items():
+    if identity not in ONLY:
+        continue
     canvas = background().convert('RGBA')
     cw, ch = W / cols, H / rows
     scale = min(cw / 833, ch / 760) * (0.92 if cols * rows <= 2 else 1.0)
@@ -126,7 +162,7 @@ for identity, ((cols, rows), cells) in MENUS.items():
         oy = int(r * ch + (ch - unit_h) / 2)
         canvas.alpha_composite(icon, (ox, oy))
         color = BLACK if (c + r) % 2 == 0 else ORANGE
-        lab = label_layer(LABELS[key], color, scale)
+        lab = label_layer(LABELS[key], color, scale, max_width=cw * 0.92)
         canvas.alpha_composite(lab, (int(c * cw + (cw - lab.width) / 2), oy + int(icon.height + 40 * scale)))
     out = out_dir / f'{identity}.jpg'
     canvas.convert('RGB').save(out, quality=90)

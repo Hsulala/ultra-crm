@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<title>我的票券</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<link rel="stylesheet" href="../shared.css">
+<style>
+    .big { font: italic 800 44px "Barlow Condensed", sans-serif; color: var(--accent); line-height: 1; }
+    .big small { font: 700 14px "Noto Sans TC", sans-serif; color: var(--muted); margin-left: 6px; }
+    .dates { margin-top: 10px; }
+    .toggle { width: 100%; margin-top: 12px; padding: 8px; background: #fff; border: 2px solid var(--ink); border-radius: 999px; font: inherit; font-weight: 800; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="page">
+    <div class="header">
+        <span class="eyebrow">TICKET</span>
+        <h1>我的票券</h1>
+        <p>入場時請出示會員卡，由櫃檯掃描，每天第一次入場扣 1 張</p>
+    </div>
+    <a class="card menu-link" href="../card/">出示會員卡<span>→</span></a>
+    <div id="content"><div class="loading">載入中...</div></div>
+</div>
+
+<script src="../shared.js"></script>
+<script>
+    const DEV_LINE_USER_ID = "dev-venue-student-1"; // 本機開發用：場租學員
+    const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+    function renderTicket(c) {
+        const pct = c.total_sessions > 0 ? Math.min(100, Math.round((c.used_sessions / c.total_sessions) * 100)) : 0;
+        return `<div class="card">
+            <div class="card-title-row"><div class="card-title">${esc(c.coach_name)}</div>
+                <span class="badge ${c.remaining_sessions > 0 ? "badge-active" : "badge-refunded"}">${c.remaining_sessions > 0 ? "可使用" : "已用完"}</span></div>
+            <div class="big">${c.remaining_sessions}<small>張剩餘（共 ${c.total_sessions} 張）</small></div>
+            <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+            <div class="meta-row"><span>購買日期</span><b>${esc(c.purchase_date)}</b></div>
+            ${c.expiry_date ? `<div class="meta-row"><span>到期日</span><b>${esc(c.expiry_date)}</b></div>` : ""}
+            <button class="toggle" onclick="toggleDates(${c.id}, this)">查看入場日期（${c.used_sessions}）</button>
+            <div class="dates" id="dates-${c.id}"></div>
+        </div>`;
+    }
+
+    async function toggleDates(id, btn) {
+        const box = document.getElementById("dates-" + id);
+        if (box.dataset.open === "1") { box.innerHTML = ""; box.dataset.open = ""; return; }
+        box.innerHTML = '<div class="loading">載入中...</div>';
+        try {
+            const rows = await apiFetch(`/api/liff/contracts/${id}/sessions`, DEV_LINE_USER_ID);
+            box.dataset.open = "1";
+            box.innerHTML = rows.length
+                ? rows.map((r) => `<div class="booking-row"><span>第 ${r.session_no} 張</span><b>${esc(r.session_date)}</b></div>`).join("")
+                : '<div class="hint">還沒有入場紀錄</div>';
+        } catch (err) {
+            box.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+        }
+    }
+
+    async function main() {
+        const content = document.getElementById("content");
+        try {
+            const all = await apiFetch("/api/liff/contracts/mine", DEV_LINE_USER_ID);
+            if (!all) return;
+            const tickets = all.filter((c) => c.venue_coach_id != null && c.status !== "refunded");
+            content.innerHTML = tickets.length ? tickets.map(renderTicket).join("") : `<div class="empty-state">目前沒有票券</div>`;
+        } catch (err) {
+            content.innerHTML = `<div class="error-box">載入失敗：${esc(err.message)}</div>`;
+        }
+    }
+
+    main();
+</script>
+</body>
+</html>

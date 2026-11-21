@@ -5,16 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" type="image/png" href="../favicon.png">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
-<title>我的課程</title>
+<title>合約</title>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <link rel="stylesheet" href="../shared.css">
+<style>
+    .toggle-dates { width: 100%; margin-top: 12px; padding: 8px; background: #fff; border: 2px solid var(--ink); border-radius: 999px; font: inherit; font-weight: 800; cursor: pointer; }
+</style>
 </head>
 <body>
 <div class="page">
     <div class="header">
-        <span class="eyebrow">MY COURSES</span>
-        <h1>我的課程</h1>
-        <p>所有合約的剩餘堂數與到期狀態</p>
+        <span class="eyebrow">CONTRACT</span>
+        <h1>合約</h1>
+        <p>所有合約的剩餘堂數、到期狀態與歷年上課日期</p>
     </div>
 
     <div id="content">
@@ -46,7 +49,25 @@
             <div class="meta-row"><span>已上 ${c.used_sessions} / ${c.total_sessions} 堂</span><b>剩餘 ${c.remaining_sessions} 堂</b></div>
             ${c.expiry_date ? `<div class="meta-row"><span>到期日</span><b>${c.expiry_date}</b></div>` : ""}
             ${sharedNote}
+            <button class="toggle-dates" onclick="toggleDates(${c.id})">查看上課日期（${c.used_sessions}）</button>
+            <div id="dates-${c.id}"></div>
         </div>`;
+    }
+
+    // 歷年上課日期（展開／收合）；教練簽到後自動出現在這裡
+    async function toggleDates(id) {
+        const box = document.getElementById("dates-" + id);
+        if (box.dataset.open === "1") { box.innerHTML = ""; box.dataset.open = ""; return; }
+        box.innerHTML = '<div class="loading">載入中...</div>';
+        try {
+            const rows = await apiFetch(`/api/liff/contracts/${id}/sessions`, DEV_LINE_USER_ID);
+            box.dataset.open = "1";
+            box.innerHTML = rows.length
+                ? rows.map((r) => `<div class="booking-row"><span>第 ${r.session_no} 堂</span><b>${r.session_date}</b></div>`).join("")
+                : '<div class="hint">還沒有上課日期紀錄</div>';
+        } catch (err) {
+            box.innerHTML = `<div class="error-box">${err.message}</div>`;
+        }
     }
 
     async function main() {

@@ -19,6 +19,7 @@ export const richMenuConfig = {
     { key: 'membership', label: '會籍學員版', hint: '只有會籍、沒有教練課的會員' },
     { key: 'coach', label: '教練版', hint: '店內教練' },
     { key: 'venue_coach', label: '場租教練版', hint: '場租教練（跟一般會員分開的入口）' },
+    { key: 'venue_student', label: '場租學員版', hint: '場租教練的學生（持電子票券，入場由櫃檯掃會員卡）' },
   ],
 
   // 每一格可以選的「功能」。要新增功能（例如新的 LIFF 頁面）就加在這裡。
@@ -28,19 +29,20 @@ export const richMenuConfig = {
     { key: 'liff_booking', label: '預約課程', uri: uri('booking') },
     { key: 'liff_my_bookings', label: '我的預約', uri: uri('my-bookings') },
     { key: 'liff_inbody', label: 'InBody 體測紀錄', uri: uri('inbody') },
-    { key: 'liff_my_contracts', label: '我的合約與堂數', uri: uri('my-contracts') },
-    { key: 'liff_class_records', label: '上課內容紀錄', uri: uri('class-records') },
-    { key: 'liff_record', label: '紀錄課程（教練）', uri: uri('record') },
+    { key: 'liff_my_contracts', label: '合約與歷年上課日期', uri: uri('my-contracts') },
+    { key: 'liff_tickets', label: '我的票券（場租學員）', uri: uri('tickets') },
+    { key: 'liff_checkin', label: '今天的學生（教練簽到）', uri: uri('checkin') },
   ],
 
   // 第一次開啟編輯頁時的預設內容（由左到右、由上到下）。對應 richmenu-images/ 裡的五張圖。
   // 已綁定的客人不需要看地圖，電話／地圖／Instagram／官網都收進「聯絡我們」（送出關鍵字，webhook 回 Flex 卡片）。
   defaults: {
     default: { layout: 'large_4', areas: [p('liff_bind'), p('liff_booking'), website, contact] },
-    student: { layout: 'large_6', areas: [p('liff_my_contracts'), p('liff_booking'), p('liff_my_bookings'), p('liff_class_records'), p('liff_inbody'), contact] },
+    student: { layout: 'large_6', areas: [p('liff_card'), p('liff_my_contracts'), p('liff_booking'), p('liff_my_bookings'), p('liff_inbody'), contact] },
     membership: { layout: 'large_6', areas: [p('liff_card'), p('liff_booking'), p('liff_my_bookings'), p('liff_inbody'), website, contact] },
-    coach: { layout: 'large_2h', areas: [p('liff_record'), p('liff_my_bookings')] },
+    coach: { layout: 'large_2h', areas: [p('liff_checkin'), p('liff_my_bookings')] },
     venue_coach: { layout: 'large_2h', areas: [p('liff_booking'), p('liff_my_bookings')] },
+    venue_student: { layout: 'large_3h', areas: [p('liff_card'), p('liff_tickets'), contact] },
   },
 
   // 某個身分目前有哪些人（發布時要把這些人換成新選單）
@@ -55,7 +57,7 @@ export const richMenuConfig = {
     const members = await db.all(`SELECT m.name, m.member_no, m.line_user_id, (${MEMBER_KIND_SQL}) AS kind FROM members m WHERE m.line_user_id IS NOT NULL AND m.is_active = 1 AND (m.name LIKE ? OR m.member_no LIKE ?) ORDER BY m.name LIMIT 30`, like, like);
     const venue = await db.all('SELECT name, line_user_id FROM venue_rental_coaches WHERE line_user_id IS NOT NULL AND is_active = 1 AND name LIKE ? ORDER BY name LIMIT 30', like);
     return [
-      ...members.map((m) => ({ lineUserId: m.line_user_id, name: m.name, note: m.member_no, ruleIdentity: m.kind === 'venue_student' ? null : m.kind })),
+      ...members.map((m) => ({ lineUserId: m.line_user_id, name: m.name, note: m.member_no, ruleIdentity: m.kind })),
       ...venue.map((v) => ({ lineUserId: v.line_user_id, name: v.name, note: '場租教練', ruleIdentity: 'venue_coach' })),
     ];
   },
@@ -63,7 +65,7 @@ export const richMenuConfig = {
   // 這個 LINE 帳號「自動判斷」的身分；找不到這個人回 undefined
   async ruleIdentityOf(db, lineUserId) {
     const m = await db.first(`SELECT (${MEMBER_KIND_SQL}) AS kind FROM members m WHERE m.line_user_id = ? AND m.is_active = 1`, lineUserId);
-    if (m) return m.kind === 'venue_student' ? null : m.kind;
+    if (m) return m.kind;
     const v = await db.first('SELECT id FROM venue_rental_coaches WHERE line_user_id = ? AND is_active = 1', lineUserId);
     return v ? 'venue_coach' : undefined;
   },

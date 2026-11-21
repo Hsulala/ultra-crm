@@ -74,7 +74,7 @@
             <td><a href="#" onclick="showHistory({{ r.member_id }}); return false;">{{ r.name }}</a></td>
             <td>{{ r.member_no }}</td>
             <td>{{ '掃碼' if r.method == 'scan' else '手動' }}</td>
-            <td>{% if r.membership_ok %}<span class="badge badge-active">有效</span>{% else %}<span class="badge badge-refunded">已到期</span>{% endif %}</td>
+            <td>{% if r.contract_id %}<span class="badge badge-active">已扣票</span>{% elif r.membership_ok %}<span class="badge badge-active">有效</span>{% else %}<span class="badge badge-refunded">已到期／無票</span>{% endif %}</td>
             {% if can_delete %}<td><button class="btn-sm danger" onclick="removeCheckin({{ r.id }})">刪除</button></td>{% endif %}
         </tr>
         {% endfor %}

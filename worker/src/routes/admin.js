@@ -8,7 +8,7 @@ import { fromCents, money } from '../lib/money.js';
 import { pyDumps, PyFloat } from '../lib/pyjson.js';
 import { render } from '../render.js';
 import { buildDayGrid, bookingOut, cancelBooking, cancelTrialBooking, cancelVenueBooking, createBooking, createTrialBooking, createVenueBooking } from '../services/bookings.js';
-import { activeContractsForCoach, contractOut, createClassRecord, createContract, membersForContract, membersForContracts } from '../services/contracts.js';
+import { activeContractsForCoach, contractOut, createContract, membersForContract, membersForContracts } from '../services/contracts.js';
 import {
   ADMIN_ROLE_LABELS, ITEM_CATEGORIES, adminAccountOut, assignShift, bindingCodeOut, createAdminAccount, generateBindingCode,
   itemOut, itemsGrouped, listActiveItems, listVenueCoaches, publishMonth, removeScheduleEntry, scheduleOut, venueCoachOut,
@@ -400,48 +400,6 @@ admin.post('/contracts/:id/delete', async (c) => {
     db.prep('DELETE FROM contracts WHERE id = ?', [id]),
   ]);
   return c.json({ status: 'deleted' });
-});
-
-// ---------- 紀錄課程 ----------
-admin.get('/class-records/page', async (c) => {
-  const user = await currentAdmin(c);
-  const db = c.get('db');
-  const coaches = await db.all("SELECT * FROM members WHERE role = 'coach' ORDER BY id");
-  let selected;
-  if (user.role === 'coach') {
-    if (!user.linked_member_id) fail(400, '這個教練帳號尚未連結對應的會員資料，請聯絡店長設定');
-    selected = user.linked_member_id;
-  } else selected = queryParam(c, 'coach_id', 'int', null) || (coaches[0]?.id ?? null);
-  const activeContracts = [];
-  const recent = [];
-  if (selected) {
-    const list = await activeContractsForCoach(db, selected);
-    const students = await membersForContracts(db, list.map((x) => x.id));
-    for (const x of list) activeContracts.push({ contract_id: x.id, contract_no: x.contract_no, student_names: (students.get(x.id) ?? []).map((m) => m.name).join('、'), remaining_sessions: x.total_sessions - x.used_sessions });
-    const records = await db.all('SELECT * FROM class_records WHERE actual_teaching_coach_id = ? ORDER BY class_date DESC, id DESC LIMIT 10', selected);
-    const rs = await membersForContracts(db, [...new Set(records.map((r) => r.contract_id))]);
-    for (const r of records) recent.push({ class_date: r.class_date, student_names: (rs.get(r.contract_id) ?? []).map((m) => m.name).join('、'), content_summary: r.content_summary });
-  }
-  return render(c, 'admin/class_records.html', {
-    current_user: user, active: 'class-records', coaches, selected_coach_id: selected, is_coach_locked: user.role === 'coach',
-    active_contracts: activeContracts, recent_records: recent, today: taipeiToday(),
-  });
-});
-admin.post('/class-records', async (c) => {
-  const user = await currentAdmin(c);
-  const db = c.get('db');
-  const p = parseBody(await readJson(c), { coach_id: 'int', contract_id: 'int', class_date: 'str', content_summary: 'str' });
-  if (user.role === 'coach' && user.linked_member_id !== p.coach_id) fail(403, '只能記錄自己的課程');
-  if (!await db.first('SELECT id FROM contracts WHERE id = ?', p.contract_id)) fail(404, '找不到合約');
-  if (!Number(await db.value('SELECT count(*) FROM contract_members WHERE contract_id = ?', p.contract_id))) fail(400, '這份合約沒有任何學員，無法記錄課程');
-  if (!isDate(p.class_date)) fail(500, 'Internal Server Error');
-  try {
-    const r = await createClassRecord(db, { contract_id: p.contract_id, actual_teaching_coach_id: p.coach_id, class_date: p.class_date, content_summary: p.content_summary, logged_by_id: p.coach_id });
-    return c.json({ status: 'success', id: r.id });
-  } catch (error) {
-    if (/FOREIGN KEY constraint failed/.test(error.message)) fail(400, '找不到這位教練');
-    throw error;
-  }
 });
 
 // ---------- 排班 ----------

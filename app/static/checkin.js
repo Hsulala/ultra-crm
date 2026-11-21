@@ -22,14 +22,16 @@ function beep(ok) {
 }
 
 function renderResult(r) {
-    const m = r.member, ms = r.membership;
+    const m = r.member, ms = r.membership, t = r.ticket; // t：場租學生的票券（一般會員是 null）
     const cls = !ms.active ? "bad" : r.duplicate ? "dup" : "ok";
-    const status = !ms.active ? (ms.until ? "會籍已到期" : "尚無會籍") : r.duplicate ? "剛剛已經記錄過了" : "進館成功";
+    const status = !ms.active ? (t ? "沒有可用的票券" : ms.until ? "會籍已到期" : "尚無會籍") : r.duplicate ? "剛剛已經記錄過了" : "進館成功";
+    const ticketLine = !t ? "" : `<div class="line">場租票券　${t.charged ? "<b>已扣 1 張</b>，" : t.used_today ? "今天已扣過票，" : ""}剩餘 <b>${t.remaining}</b> 張</div>`;
     const left = ms.active && ms.days_left !== null && ms.days_left <= 14 ? `<div class="line">【提醒】會籍還有 <b>${ms.days_left}</b> 天到期，提醒會員續約</div>` : "";
     document.getElementById("scan-result").innerHTML = `
     <div class="res ${cls}">
         <div class="who">${esc(m.name)}<small>${esc(m.member_no)}${m.card_no ? "　卡號 " + esc(m.card_no) : ""}</small></div>
         <span class="status">${status}</span>
+        ${ticketLine}
         ${ms.until ? `<div class="line">會籍到期日　<b>${esc(ms.until)}</b></div>` : ""}
         ${left}
         <div class="line">上次來訪　<b>${r.last_visit ? fmtDate(r.last_visit) : "沒有先前紀錄"}</b></div>

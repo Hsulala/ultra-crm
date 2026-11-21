@@ -23,17 +23,15 @@ function randomCode() {
 // 學員分類（role 都是 student）：
 //   student       學員：有店內正職教練的課程合約
 //   membership    會員：沒有店內教練課，但有會籍起訖日
-//   venue_student 場租學生：只跟場租教練上課 → 不能綁定 LINE
+//   venue_student 場租學生：只跟場租教練上課，持電子票券，入場由櫃檯掃會員卡扣票（可以綁定 LINE）
 export const MEMBER_KIND_SQL = `CASE WHEN m.role = 'coach' THEN 'coach'
   WHEN EXISTS (SELECT 1 FROM contract_members cm JOIN contracts c ON c.id = cm.contract_id WHERE cm.member_id = m.id AND c.coach_id IS NOT NULL) THEN 'student'
   WHEN m.membership_start_date IS NOT NULL OR m.membership_active_until IS NOT NULL THEN 'membership'
   WHEN EXISTS (SELECT 1 FROM contract_members cm JOIN contracts c ON c.id = cm.contract_id WHERE cm.member_id = m.id AND c.venue_coach_id IS NOT NULL) THEN 'venue_student'
   ELSE 'student' END`;
 export const memberKind = async (db, memberId) => (await db.first(`SELECT ${MEMBER_KIND_SQL} AS kind FROM members m WHERE m.id = ?`, memberId))?.kind ?? null;
-export const VENUE_STUDENT_MSG = '場租學生不提供 LINE 綁定';
 
 export async function generateBindingCode(db, { memberId = null, venueCoachId = null, createdByAdminId = null }) {
-  if (memberId != null && await memberKind(db, memberId) === 'venue_student') throw new BindingError(VENUE_STUDENT_MSG);
   if ((memberId == null) === (venueCoachId == null)) throw new BindingError('member_id 跟 venue_coach_id 必須恰好指定一個');
   const target = memberId != null ? ['member_id', memberId] : ['venue_coach_id', venueCoachId];
   const expires = isoUtc(new Date(nowMs() + BINDING_CODE_TTL_MINUTES * 60_000));
@@ -55,7 +53,6 @@ export async function redeemBindingCode(db, env, { code, lineUserId }) {
     await db.run(`UPDATE binding_codes SET status = 'expired', updated_at = ${NOW_SQL} WHERE id = ?`, binding.id);
     throw new BindingError('綁定碼已過期，請跟店家重新產生一組');
   }
-  if (binding.member_id != null && await memberKind(db, binding.member_id) === 'venue_student') throw new BindingError(VENUE_STUDENT_MSG);
   const now = nowUtc();
   const table = binding.member_id != null ? 'members' : 'venue_rental_coaches';
   const targetId = binding.member_id ?? binding.venue_coach_id;

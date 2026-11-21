@@ -85,7 +85,7 @@
             </td>
             <td>{% if m.line_user_id %}<span class="pill ok">已綁定</span>{% else %}<span class="pill idle">未綁定</span>{% endif %}</td>
             <td>
-                {% if m.kind != "venue_student" %}<button onclick="issueBindingCode({{ m.id }})" class="btn-sm">產生綁定碼</button>{% else %}<span style="color:var(--muted);font-size:13px;">場租學生不綁定</span>{% endif %}
+                <button onclick="issueBindingCode({{ m.id }})" class="btn-sm">產生綁定碼</button>
                 {% if m.line_user_id %}<button onclick="unbindLine('/admin/members/{{ m.id }}/unbind', '{{ m.name }}')" class="btn-sm danger">解除綁定</button>{% endif %}
                 <button onclick="toggleMembershipEdit({{ m.id }}, '{{ m.membership_start_date or '' }}', '{{ m.membership_active_until or '' }}')" class="btn-sm">編輯會籍</button>
                 {% if m.is_active %}<button onclick="deleteMember({{ m.id }}, '{{ m.name }}')" class="btn-sm danger">刪除</button>{% else %}<button onclick="activateMember({{ m.id }})" class="btn-sm">恢復啟用</button>{% endif %}

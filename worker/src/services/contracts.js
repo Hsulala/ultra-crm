@@ -83,18 +83,6 @@ export async function createContract(db, p) {
   }
 }
 
-export async function createClassRecord(db, p) {
-  return db.first(`INSERT INTO class_records (contract_id, actual_teaching_coach_id, class_date, content_summary, logged_by_id)
-    VALUES (?, ?, ?, ?, ?) RETURNING *`, p.contract_id, p.actual_teaching_coach_id, p.class_date, p.content_summary, p.logged_by_id);
-}
-
-export async function classRecordsForMember(db, memberId, limit = 5) {
-  return db.all(`SELECT cr.* FROM class_records cr
-    JOIN contracts c ON c.id = cr.contract_id
-    JOIN contract_members cm ON cm.contract_id = c.id
-    WHERE cm.member_id = ? ORDER BY cr.class_date DESC, cr.id DESC LIMIT ?`, memberId, limit);
-}
-
 /** 前端顯示用的合約（金額轉回數字，對應 ContractResponse） */
 export const contractOut = (c) => ({
   id: c.id, contract_no: c.contract_no, coach_id: c.coach_id, venue_coach_id: c.venue_coach_id, course_type: c.course_type,

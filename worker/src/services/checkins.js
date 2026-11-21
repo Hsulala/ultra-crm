@@ -1,7 +1,10 @@
-// 進館紀錄：會員卡 QR 掃碼、手動點名、到訪統計。只記錄，不扣堂數。
+// 進館紀錄：會員卡 QR 掃碼、手動點名、到訪統計。一般會員只記錄、不扣堂數；
+// 場租教練的學生（持電子票券）入場時由櫃檯掃卡，同一天第一次入場扣 1 張票。
 import { HttpError } from '../lib/http.js';
 import { signToken, verifyToken } from '../lib/token.js';
 import { addDays, isoUtc, monthBounds, nowMs, nowUtc, taipeiParts, taipeiToday } from '../lib/time.js';
+import { memberKind } from './people.js';
+import { chargeVenueTicket, venueTicketSummary } from './signin.js';
 
 export const QR_PREFIX = 'UFC';
 export const QR_TTL_SECONDS = 90; // 會員卡每 30 秒換一張新的；給掃碼多一點時間（手機時鐘、網路延遲）
@@ -43,22 +46,29 @@ export async function visitSummary(db, memberId, today = taipeiToday()) {
   };
 }
 
-/** 記一筆進館。10 分鐘內同一個人已經記過就回傳 duplicate，不重複寫 */
+/** 記一筆進館。10 分鐘內同一個人已經記過就回傳 duplicate，不重複寫。場租學生同一天第一次入場扣 1 張票 */
 export async function recordCheckin(db, { memberId, method, adminId }) {
   const member = await db.first('SELECT * FROM members WHERE id = ? AND is_active = 1', memberId);
   if (!member) throw new HttpError(404, '找不到這位會員（可能已停用）');
   const today = taipeiToday();
+  const venue = (await memberKind(db, memberId)) === 'venue_student';
   const recent = await db.first('SELECT id, checked_in_at FROM checkins WHERE member_id = ? AND checked_in_at >= ? ORDER BY id DESC LIMIT 1', memberId, isoUtc(new Date(nowMs() - DUPLICATE_WINDOW_MS)));
   // 先算「今天以前」的統計，這樣顯示的「上次來訪」不會是剛剛這一筆
   const before = await visitSummary(db, memberId, today);
   let duplicate = true;
+  let charged = false;
   if (!recent) {
-    await db.insert('checkins', { member_id: memberId, checked_in_at: nowUtc(), visit_date: today, method, membership_ok: membershipActive(member, today) ? 1 : 0, admin_user_id: adminId ?? null });
+    const alreadyToday = venue ? (await venueTicketSummary(db, memberId, today)).used_today : false;
+    const id = await db.insert('checkins', { member_id: memberId, checked_in_at: nowUtc(), visit_date: today, method, membership_ok: venue ? 1 : (membershipActive(member, today) ? 1 : 0), admin_user_id: adminId ?? null });
     duplicate = false;
+    if (venue && !alreadyToday) {
+      charged = (await chargeVenueTicket(db, { memberId, checkinId: id, today })).charged;
+      if (!charged) await db.run('UPDATE checkins SET membership_ok = 0 WHERE id = ?', id); // 沒有票：照樣記錄，但標紅
+    }
   }
   const after = await visitSummary(db, memberId, today);
   const until = member.membership_active_until ?? null;
-  return {
+  const out = {
     duplicate,
     member: { id: member.id, name: member.name, member_no: member.member_no, card_no: member.membership_card_no ?? null },
     membership: {
@@ -66,12 +76,20 @@ export async function recordCheckin(db, { memberId, method, adminId }) {
       days_left: until ? Math.round((Date.parse(`${until}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000) : null,
     },
     last_visit: before.last_visit, month_visits: after.month_visits, total_visits: after.total_visits,
+    ticket: null,
   };
+  if (venue) {
+    const t = await venueTicketSummary(db, memberId, today);
+    // ok：今天有票可用（今天已扣過，或還有剩餘的票）
+    out.ticket = { charged, used_today: t.used_today, remaining: t.remaining, ok: t.used_today || t.remaining > 0 };
+    out.membership.active = out.ticket.ok;
+  }
+  return out;
 }
 
 /** 今天的進館名單（新的在上） */
 export const todayCheckins = (db, today = taipeiToday()) => db.all(
-  `SELECT c.id, c.checked_in_at, c.method, c.membership_ok, m.id AS member_id, m.name, m.member_no
+  `SELECT c.id, c.checked_in_at, c.method, c.membership_ok, c.contract_id, m.id AS member_id, m.name, m.member_no
    FROM checkins c JOIN members m ON m.id = c.member_id WHERE c.visit_date = ? ORDER BY c.id DESC`, today);
 
 /** 久未到訪：會籍還有效、但 N 天以上沒來（或還沒有任何紀錄）的會員 */

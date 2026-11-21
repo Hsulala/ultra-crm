@@ -107,7 +107,7 @@ test('功能有開：要登入、櫃檯沒權限、店長以上看得到頁面�
   await login('owner');
   const page = await call('GET', '/admin/richmenu/page');
   assert.equal(page.status, 200);
-  for (const label of ['通用版', '學員版', '會籍學員版', '教練版', '場租教練版']) assert.ok(page.text.includes(label), label);
+  for (const label of ['通用版', '學員版', '會籍學員版', '教練版', '場租教練版', '場租學員版']) assert.ok(page.text.includes(label), label);
   assert.ok((await call('GET', '/admin/')).text.includes('/admin/richmenu/page'));
 });
 
@@ -118,12 +118,13 @@ test('第一次開編輯：帶入預設內容；學員版 6 格、最後一格�
   assert.equal(student.source, 'default');
   assert.equal(student.layout, 'large_6');
   assert.equal(student.areas.length, 6);
-  assert.equal(student.areas[0].preset, 'liff_my_contracts');
+  assert.equal(student.areas[0].preset, 'liff_card');
+  assert.equal(student.areas[1].preset, 'liff_my_contracts');
   assert.deepEqual(student.areas[5], { kind: 'message', label: '', text: '聯絡我們' });
   const coach = (await call('GET', '/admin/richmenu/api/coach')).data;
   assert.equal(coach.layout, 'large_2h');
   assert.equal(coach.areas.length, 2);
-  assert.equal(coach.areas[0].preset, 'liff_record');
+  assert.equal(coach.areas[0].preset, 'liff_checkin');
 });
 
 test('儲存草稿：圖片尺寸不對、太大、不是圖片都會被擋並說明原因', async () => {
@@ -171,7 +172,7 @@ test('發布：建立選單→上傳圖片→把該身分的人換成新選單�
     assert.deepEqual(create.body.size, { width: 2500, height: 1686 });
     assert.equal(create.body.areas.length, 2);
     assert.deepEqual(create.body.areas[0].bounds, { x: 0, y: 0, width: 1250, height: 1686 });
-    assert.equal(create.body.areas[0].action.uri, 'https://liff.line.me/2007905512-Vv8dar8X/record/');
+    assert.equal(create.body.areas[0].action.uri, 'https://liff.line.me/2007905512-Vv8dar8X/checkin/');
     assert.equal(create.body.areas[1].action.uri, 'https://liff.line.me/2007905512-Vv8dar8X/my-bookings/');
     assert.equal(upload.path, '/richmenu/menu-1/content');
     assert.equal(upload.type, 'image/png');

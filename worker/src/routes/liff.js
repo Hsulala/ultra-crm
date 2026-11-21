@@ -6,11 +6,12 @@ import { replyMessages, verifySignature } from '../lib/line.js';
 import { CONTACT_KEYWORD, contactFlex } from '../lib/contact.js';
 import { taipeiToday } from '../lib/time.js';
 import { bookingOut, bookingsForCoach, createBooking, createVenueBooking, venueBookingOut } from '../services/bookings.js';
-import { activeContractsForCoach, classRecordsForMember, contractsForMember, createClassRecord, membersForContract, membersForContracts } from '../services/contracts.js';
+import { activeContractsForCoach, contractsForMember, membersForContract, membersForContracts } from '../services/contracts.js';
 import { cardToken, membershipActive, visitSummary } from '../services/checkins.js';
 import { recordsOfMember } from '../services/inbody.js';
 import { fileLinks } from './inbody.js';
-import { MEMBER_KIND_SQL, expireStaleCodes, publishedSchedule, redeemBindingCode, scheduleOut, submitUnavailability } from '../services/people.js';
+import { sessionsOfContract, setSignin, signinList, venueTicketSummary } from '../services/signin.js';
+import { MEMBER_KIND_SQL, expireStaleCodes, memberKind, publishedSchedule, redeemBindingCode, scheduleOut, submitUnavailability } from '../services/people.js';
 
 export const liff = new Hono();
 
@@ -31,7 +32,7 @@ liff.get('/contracts/mine', async (c) => {
     else { const v = await db.first('SELECT name FROM venue_rental_coaches WHERE id = ?', x.venue_coach_id); coachName = v ? `${v.name}（場租）` : '未知教練'; }
     const members = await membersForContract(db, x.id);
     out.push({
-      id: x.id, contract_no: x.contract_no, coach_id: x.coach_id, coach_name: coachName, course_type: x.course_type, purchase_date: x.purchase_date,
+      id: x.id, contract_no: x.contract_no, coach_id: x.coach_id, venue_coach_id: x.venue_coach_id, coach_name: coachName, course_type: x.course_type, purchase_date: x.purchase_date,
       total_sessions: x.total_sessions, used_sessions: x.used_sessions, remaining_sessions: x.total_sessions - x.used_sessions, expiry_date: x.expiry_date,
       status: x.status, is_shared: members.length > 1, shared_with_names: members.filter((m) => m.id !== member.id).map((m) => m.name),
     });
@@ -39,17 +40,13 @@ liff.get('/contracts/mine', async (c) => {
   return c.json(out);
 });
 
-const recordOut = (r, coachName) => ({ id: r.id, contract_id: r.contract_id, actual_teaching_coach_id: r.actual_teaching_coach_id, coach_name: coachName, class_date: r.class_date, content_summary: r.content_summary });
-
-liff.get('/class-records/mine', async (c) => {
+// 某份合約的上課日期（歷年，新的在上）。只有這份合約的學員查得到
+liff.get('/contracts/:id/sessions', async (c) => {
   const member = await requireMemberRole(c, 'student');
-  const db = c.get('db');
-  const out = [];
-  for (const r of await classRecordsForMember(db, member.id, 5)) {
-    const coach = await db.first('SELECT name FROM members WHERE id = ?', r.actual_teaching_coach_id);
-    out.push(recordOut(r, coach ? coach.name : '未知教練'));
-  }
-  return c.json(out);
+  const id = Number(c.req.param('id'));
+  const mine = Number.isInteger(id) ? await c.get('db').first('SELECT 1 AS ok FROM contract_members WHERE contract_id = ? AND member_id = ?', id, member.id) : null;
+  if (!mine) fail(404, '找不到這份合約');
+  return c.json(await sessionsOfContract(c.get('db'), id));
 });
 
 liff.get('/class-records/active-contracts', async (c) => {
@@ -65,16 +62,34 @@ liff.get('/class-records/active-contracts', async (c) => {
   })));
 });
 
+// 教練簽到：今天我的學生。簽到自動扣 1 堂、未到不扣、點錯可以改回去；不限時間
+liff.get('/signin/today', async (c) => {
+  const coach = await requireMemberRole(c, 'coach');
+  const today = taipeiToday();
+  return c.json({ date: today, coach_name: coach.name, items: await signinList(c.get('db'), coach.id, today) });
+});
+liff.post('/signin/:id', async (c) => {
+  const coach = await requireMemberRole(c, 'coach');
+  const p = parseBody(await readJson(c), { status: 'str' });
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id)) fail(404, '找不到這筆預約');
+  return c.json(await setSignin(c.get('db'), { coachId: coach.id, bookingId: id, status: p.status }));
+});
+
 // 會員卡：櫃台用眼睛看（畫面有即時時鐘與動畫，截圖會看得出來）
 liff.get('/membership-card', async (c) => {
   const member = await requireMemberRole(c, 'student');
   const today = taipeiToday();
   const until = member.membership_active_until;
   const visits = await visitSummary(c.get('db'), member.id, today);
+  // 場租學生沒有會籍，卡上顯示票券剩餘張數（入場時由櫃檯掃卡扣票）
+  const venue = (await memberKind(c.get('db'), member.id)) === 'venue_student';
+  const tickets = venue ? await venueTicketSummary(c.get('db'), member.id, today) : null;
   return c.json({
     name: member.name, member_no: member.member_no, card_no: member.membership_card_no ?? null,
     start: member.membership_start_date ?? null, until: until ?? null, today,
-    active: membershipActive(member, today),
+    active: venue ? tickets.remaining > 0 : membershipActive(member, today),
+    venue, ticket_remaining: tickets ? tickets.remaining : null,
     last_visit: visits.last_visit, checked_in_today: visits.checked_in_today, month_visits: visits.month_visits,
   });
 });
@@ -82,7 +97,9 @@ liff.get('/membership-card', async (c) => {
 // 會員卡上的 QR（短效簽章，畫面每 30 秒換一次；櫃台掃到就記進館）。會籍沒效的不發。
 liff.get('/membership-card/qr', async (c) => {
   const member = await requireMemberRole(c, 'student');
-  if (!membershipActive(member, taipeiToday())) return c.json({ token: null });
+  const venue = (await memberKind(c.get('db'), member.id)) === 'venue_student';
+  // 場租學生永遠發 QR（有沒有票由櫃檯掃的時候判斷、標紅）；一般會員要會籍有效才發
+  if (!venue && !membershipActive(member, taipeiToday())) return c.json({ token: null });
   return c.json({ token: await cardToken(c.env, member.id), refresh_seconds: 30 });
 });
 
@@ -109,16 +126,6 @@ liff.get('/me', async (c) => {
   const v = await db.first('SELECT id, name FROM venue_rental_coaches WHERE line_user_id = ? AND is_active = 1 LIMIT 1', lineId);
   if (v) return c.json({ bound: true, kind: 'venue_coach', id: v.id, name: v.name, role: 'venue_coach' });
   return c.json({ bound: false });
-});
-
-liff.post('/class-records', async (c) => {
-  const coach = await requireMemberRole(c, 'coach');
-  const db = c.get('db');
-  const p = parseBody(await readJson(c), { contract_id: 'int', class_date: 'date', content_summary: 'str' });
-  if (!await db.first('SELECT id FROM contracts WHERE id = ?', p.contract_id)) fail(404, '找不到合約');
-  if (!Number(await db.value('SELECT count(*) FROM contract_members WHERE contract_id = ?', p.contract_id))) fail(400, '這份合約沒有任何學員，無法記錄課程');
-  const r = await createClassRecord(db, { contract_id: p.contract_id, actual_teaching_coach_id: coach.id, class_date: p.class_date, content_summary: p.content_summary, logged_by_id: coach.id });
-  return c.json(recordOut(r, coach.name));
 });
 
 liff.get('/bookings/mine', async (c) => {

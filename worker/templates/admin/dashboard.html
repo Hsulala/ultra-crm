@@ -94,9 +94,9 @@
             {% for col in columns %}
             <td class="grid-cell" id="cell-{{ col.coach_id }}-{{ h|hh }}">
                 {% for booking in col.cells[h] %}
-                <div class="grid-booking{% if booking.kind == 'trial' %} grid-trial{% endif %}">
-                    {{ booking.label }}
-                    <span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>
+                <div class="grid-booking{% if booking.kind == 'trial' %} grid-trial{% endif %}{% if booking.status == 'completed' %} grid-done{% elif booking.status == 'no_show' %} grid-absent{% endif %}">
+                    {% if booking.status == 'completed' %}✓ {% elif booking.status == 'no_show' %}未到 {% endif %}{{ booking.label }}
+                    {% if booking.status != 'completed' %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
                 </div>
                 {% endfor %}
                 {% if col.cells[h]|length == 0 %}
@@ -119,9 +119,9 @@
             {% endfor %}
             <td class="grid-cell" id="pcell-{{ h|hh }}">
                 {% for booking in pilates_cells[h] %}
-                <div class="grid-booking{% if booking.kind == 'trial' %} grid-trial{% endif %}">
-                    {{ booking.label }}
-                    <span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>
+                <div class="grid-booking{% if booking.kind == 'trial' %} grid-trial{% endif %}{% if booking.status == 'completed' %} grid-done{% elif booking.status == 'no_show' %} grid-absent{% endif %}">
+                    {% if booking.status == 'completed' %}✓ {% elif booking.status == 'no_show' %}未到 {% endif %}{{ booking.label }}
+                    {% if booking.status != 'completed' %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
                 </div>
                 {% endfor %}
                 <button class="grid-add-btn" onclick="showPilatesAddForm('{{ h|hh }}:00:00', this)">＋</button>
@@ -157,6 +157,8 @@
     .grid-hour-col { width: 58px; font: italic 800 17px var(--display); color: var(--ink); text-align: center; vertical-align: top; padding-top: 9px !important; }
     td.grid-cell { position: relative; background: var(--soft) !important; border: 1.5px solid var(--rule) !important; border-radius: 12px; padding: 4px; width: 84px; height: 46px; vertical-align: top; }
     td.grid-cell:hover { background: var(--accent-soft) !important; }
+    .grid-booking.grid-done { background: var(--ok); }
+    .grid-booking.grid-absent { background: #8a8884; text-decoration: line-through; }
     .grid-booking { background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; padding: 3px 9px; margin-bottom: 3px; border: 2px solid var(--ink); border-radius: 14px; display: flex; justify-content: space-between; align-items: center; gap: 4px; line-height: 1.35; word-break: break-all; }
     .grid-cancel { cursor: pointer; color: #fff; font-weight: 800; padding: 0 4px; border-radius: 999px; }
     .grid-cancel:hover { background: var(--ink); }
