@@ -256,18 +256,23 @@ test('教練 LIFF 上傳 InBody：選人範圍、比較只限自己學員、未�
   } finally { setClock(null); }
 });
 
-test('教練 LIFF 上傳 InBody：INBODY_COACH_SCOPE=mine 只能選自己的學員；HISTORY=all 可看任何人的上次', async () => {
-  const { env, liff, sql } = setup();
+test('教練 LIFF 上傳 InBody：後台設定（只有店長）可切換選人範圍與歷史比較，立即生效', async () => {
+  const { call, login, liff, sql } = setup();
   setClock(() => NOON);
   try {
     sql.exec("UPDATE members SET line_user_id = 'line-nick' WHERE id = 1");
     const nick = (path, opt = {}) => liff('line-nick', path, opt);
     const post = (id, day) => nick('/api/liff/inbody/coach/records', { method: 'POST', json: { member_id: id, measured_on: day, weight: 60 } });
-    env.INBODY_COACH_HISTORY = 'all';
+    await login('nick');
+    assert.equal((await call('POST', '/admin/inbody/settings', { json: { scope: 'mine', history: 'all' } })).status, 403); // 教練不能改
+    await login('owner');
+    assert.equal((await call('POST', '/admin/inbody/settings', { json: { scope: 'x', history: 'all' } })).status, 400);
+    assert.match((await call('GET', '/admin/inbody/page')).text, /教練在 LINE 上傳的設定/);
+    assert.equal((await call('POST', '/admin/inbody/settings', { json: { scope: 'any', history: 'all' } })).status, 200);
     await post(3, '2026-10-01');
     assert.equal((await post(3, '2026-10-02')).data.previous.measured_on, '2026-10-01');
-    env.INBODY_COACH_SCOPE = 'mine';
-    assert.deepEqual((await nick('/api/liff/inbody/coach/students?q=學員')).data.map((m) => m.name), ['丙學員']); // 丁、甲不是他的
+    assert.equal((await call('POST', '/admin/inbody/settings', { json: { scope: 'mine', history: 'mine' } })).status, 200);
+    assert.deepEqual((await nick('/api/liff/inbody/coach/students?q=學員')).data.map((m) => m.name), ['丙學員']);
     assert.equal((await post(3, '2026-10-03')).status, 403);
     assert.equal((await post(5, '2026-10-03')).status, 200);
   } finally { setClock(null); }

@@ -9,7 +9,7 @@ import { bookNextWeek, bookingOut, bookingsForCoach, contractUnitCount, createRe
 import { availableSlots, getPattern, monthAvailability, setPattern } from '../services/availability.js';
 import { activeContractsForCoach, contractsForMember, membersForContract, membersForContracts } from '../services/contracts.js';
 import { cardToken, membershipActive, visitSummary } from '../services/checkins.js';
-import { FIELDS, checkImage, cleanValues, coachHistory, coachPickList, coachScope, createRecord, extractFromImage, isPickableMember, previousRecord, recordById, recordsOfMember } from '../services/inbody.js';
+import { FIELDS, checkImage, cleanValues, coachPickList, coachSettings, createRecord, extractFromImage, isPickableMember, previousRecord, recordById, recordsOfMember } from '../services/inbody.js';
 import { fileLinks } from './inbody.js';
 import { sessionsOfContract, setSignin, signinList, venueTicketSummary } from '../services/signin.js';
 import { coachStudents, isCoachStudent, linkProfileToMember, profileOf, profileOut, registerProfile, trialsForProfile } from '../services/profiles.js';
@@ -146,7 +146,7 @@ liff.get('/inbody/mine', async (c) => {
 // 教練在 LINE 上傳 InBody（只能新增；刪除只有店長在後台）
 liff.get('/inbody/coach/students', async (c) => {
   const coach = await requireMemberRole(c, 'coach');
-  return c.json(await coachPickList(c.get('db'), c.env, coach.id, (c.req.query('q') ?? '').trim()));
+  return c.json(await coachPickList(c.get('db'), await coachSettings(c.get('db'), c.env), coach.id, (c.req.query('q') ?? '').trim()));
 });
 liff.post('/inbody/coach/extract', async (c) => {
   await requireMemberRole(c, 'coach');
@@ -161,10 +161,11 @@ liff.post('/inbody/coach/records', async (c) => {
   const p = parseBody(await readJson(c), schema);
   if (!await isPickableMember(db, p.member_id)) fail(404, '找不到這位學員／會員');
   const mine = await isCoachStudent(db, coach.id, p.member_id);
-  if (!mine && coachScope(c.env) === 'mine') fail(403, '只能幫自己的學員上傳');
+  const settings = await coachSettings(db, c.env);
+  if (!mine && settings.scope === 'mine') fail(403, '只能幫自己的學員上傳');
   const image = checkImage(p.image_base64);
   const id = await createRecord(db, { memberId: p.member_id, measuredOn: p.measured_on, values: cleanValues(p, { strict: true }), note: p.note, image, byMemberId: coach.id });
-  const previous = mine || coachHistory(c.env) === 'all' ? await previousRecord(db, p.member_id, p.measured_on, id) : null;
+  const previous = mine || settings.history === 'all' ? await previousRecord(db, p.member_id, p.measured_on, id) : null;
   const member = await db.first('SELECT name, member_no, line_user_id FROM members WHERE id = ?', p.member_id);
   return c.json({ status: 'success', id, member: { name: member.name, member_no: member.member_no, bound: !!member.line_user_id }, mine, record: await recordById(db, id), previous });
 });

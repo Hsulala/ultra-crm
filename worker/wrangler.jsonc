@@ -16,8 +16,7 @@
   "observability": { "enabled": true },
   // 可選功能（逗號分隔）：richmenu = 圖文選單管理。不想開的店家把它拿掉就好
   "vars": { "FEATURES": "richmenu" },
-  // 教練版 InBody 上傳：INBODY_COACH_SCOPE = any（預設，可選任何啟用會員）／mine（只能選自己的學員）；
-  // INBODY_COACH_HISTORY = mine（預設，只有自己的學員顯示上次紀錄）／all。要改就在 vars 加上，例如 "INBODY_COACH_SCOPE": "mine"
+  // 教練版 InBody 上傳的範圍：到後台「InBody 體測」頁（店長）調整，立即生效；環境變數 INBODY_COACH_SCOPE／INBODY_COACH_HISTORY 只是預設值
   // 每天台北 00:10：會籍到期自動解除綁定（帳號免費方案最多 5 個排程，這是第 5 個）
   "triggers": { "crons": ["10 16 * * *"] }
   // 金鑰與密碼用 secret 設定（npx wrangler secret put 名稱）：

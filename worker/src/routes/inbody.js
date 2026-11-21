@@ -6,7 +6,7 @@ import { jpegToPdf } from '../lib/pdf.js';
 import { signToken, verifyToken } from '../lib/token.js';
 import { taipeiToday } from '../lib/time.js';
 import { render } from '../render.js';
-import { FIELDS, aiEnabled, canAccessMember, checkImage, cleanValues, createRecord, deleteRecord, extractFromImage, imageOf, recentRecords, searchStudents } from '../services/inbody.js';
+import { FIELDS, aiEnabled, coachSettings, saveCoachSettings, canAccessMember, checkImage, cleanValues, createRecord, deleteRecord, extractFromImage, imageOf, recentRecords, searchStudents } from '../services/inbody.js';
 
 const ROLES = ['manager', 'front_desk', 'coach'];
 export const FILE_TTL_SECONDS = 600;
@@ -16,7 +16,15 @@ export const inbodyAdmin = new Hono();
 inbodyAdmin.get('/page', async (c) => {
   const user = await requireRole(c, ...ROLES);
   const records = await recentRecords(c.get('db'), user);
-  return render(c, 'admin/inbody.html', { current_user: user, active: 'inbody', today: taipeiToday(), ai_enabled: aiEnabled(c.env), fields: FIELDS, field_keys: FIELDS.map((f) => f.key), records, is_coach: user.role === 'coach' });
+  return render(c, 'admin/inbody.html', { current_user: user, active: 'inbody', today: taipeiToday(), ai_enabled: aiEnabled(c.env), fields: FIELDS, field_keys: FIELDS.map((f) => f.key), records, is_coach: user.role === 'coach', can_configure: user.role === 'super_admin' || user.role === 'manager', coach_settings: await coachSettings(c.get('db'), c.env) });
+});
+
+// 教練在 LINE 上傳的範圍設定（只有店長）
+inbodyAdmin.post('/settings', async (c) => {
+  await requireRole(c, 'manager');
+  const p = parseBody(await readJson(c), { scope: 'str', history: 'str' });
+  await saveCoachSettings(c.get('db'), p);
+  return c.json({ status: 'success' });
 });
 
 inbodyAdmin.get('/students', async (c) => {

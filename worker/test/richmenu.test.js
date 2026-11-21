@@ -111,13 +111,13 @@ test('功能有開：要登入、櫃檯沒權限、店長以上看得到頁面�
   assert.ok((await call('GET', '/admin/')).text.includes('/admin/richmenu/page'));
 });
 
-test('第一次開編輯：帶入預設內容；學員版 4 格（我的課程取代合約＋預約）、教練版上 1 下 3', async () => {
+test('第一次開編輯：帶入預設內容；學員版 3 格（會員卡、我的課程、InBody；學員不能自己約課）、教練版上 1 下 3', async () => {
   const { call, login } = setup();
   await login();
   const student = (await call('GET', '/admin/richmenu/api/student')).data;
   assert.equal(student.source, 'default');
-  assert.equal(student.layout, 'large_4');
-  assert.equal(student.areas.length, 4);
+  assert.equal(student.layout, 'large_1_2');
+  assert.deepEqual(student.areas.map((a) => a.preset), ['liff_card', 'liff_my_courses', 'liff_inbody']);
   assert.equal(student.areas[0].preset, 'liff_card');
   assert.equal(student.areas[1].preset, 'liff_my_courses');
   const coach = (await call('GET', '/admin/richmenu/api/coach')).data;

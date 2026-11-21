@@ -108,18 +108,32 @@ export async function imageOf(db, recordId) {
 export const deleteRecord = (db, id) => db.batch([db.prep('DELETE FROM inbody_images WHERE record_id = ?', [id]), db.prep('DELETE FROM inbody_records WHERE id = ?', [id])]);
 
 // ---------- 教練在 LINE 上傳（LIFF）----------
-// 兩個可調整的設定（wrangler.jsonc 的 vars，改完重新部署即可，不用改程式）：
+// 兩個可調整的設定（店長在後台 InBody 頁調整；沒設定才看 wrangler vars 的預設值）：
 //   INBODY_COACH_SCOPE   = any（預設）：教練可選自己的學員＋任何啟用中的會員（代純會籍會員 key-in）／ mine：只能選自己的學員
 //   INBODY_COACH_HISTORY = mine（預設）：只有自己的學員才顯示上次紀錄做比較 ／ all：任何人都顯示
-export const coachScope = (env) => (env.INBODY_COACH_SCOPE === 'mine' ? 'mine' : 'any');
-export const coachHistory = (env) => (env.INBODY_COACH_HISTORY === 'all' ? 'all' : 'mine');
+// 優先用後台「教練上傳設定」（app_settings 表），沒設定才看環境變數，最後用預設值
+export async function coachSettings(db, env) {
+  const rows = await db.all("SELECT key, value FROM app_settings WHERE key IN ('inbody_coach_scope', 'inbody_coach_history')");
+  const m = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  return {
+    scope: (m.inbody_coach_scope ?? env.INBODY_COACH_SCOPE) === 'mine' ? 'mine' : 'any',
+    history: (m.inbody_coach_history ?? env.INBODY_COACH_HISTORY) === 'all' ? 'all' : 'mine',
+  };
+}
+export async function saveCoachSettings(db, { scope, history }) {
+  if (!['any', 'mine'].includes(scope) || !['all', 'mine'].includes(history)) throw new HttpError(400, '設定值不正確');
+  await db.batch([
+    db.prep("INSERT INTO app_settings (key, value) VALUES ('inbody_coach_scope', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [scope]),
+    db.prep("INSERT INTO app_settings (key, value) VALUES ('inbody_coach_history', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [history]),
+  ]);
+}
 
 const MEMBER_ROLE_CLAUSE = "(m.role IS NULL OR m.role = 'student')";
 const MINE_SQL = 'EXISTS (SELECT 1 FROM contract_members cm JOIN contracts c ON c.id = cm.contract_id WHERE cm.member_id = m.id AND c.coach_id = ?)';
 
-export async function coachPickList(db, env, coachId, q) {
+export async function coachPickList(db, settings, coachId, q) {
   const base = `SELECT m.id, m.name, m.member_no, (m.line_user_id IS NOT NULL) AS bound, ${MINE_SQL} AS mine FROM members m WHERE m.is_active = 1 AND ${MEMBER_ROLE_CLAUSE}`;
-  const any = coachScope(env) === 'any';
+  const any = settings.scope === 'any';
   let rows;
   if (q && any) rows = await db.all(`${base} AND (m.name LIKE ? OR m.member_no LIKE ?) ORDER BY mine DESC, m.name LIMIT 20`, coachId, `%${q}%`, `%${q}%`);
   else if (q) rows = await db.all(`${base} AND ${MINE_SQL} AND (m.name LIKE ? OR m.member_no LIKE ?) ORDER BY m.name LIMIT 20`, coachId, coachId, `%${q}%`, `%${q}%`);

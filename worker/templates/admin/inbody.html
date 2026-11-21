@@ -23,6 +23,30 @@
     學員在 LINE 的「InBody 體測紀錄」只能看到自己的數字、趨勢圖，並可下載報告 PDF。{% if is_coach %}你只能處理自己帶的學員。{% endif %}
 </p>
 
+{% if can_configure %}
+<div class="panel" style="margin-bottom:20px;">
+    <h2>教練在 LINE 上傳的設定</h2>
+    <div class="form-row">
+        <div><label for="cs-scope">教練可以幫誰上傳</label>
+            <select id="cs-scope">
+                <option value="any" {% if coach_settings.scope == 'any' %}selected{% endif %}>自己的學員＋任何啟用會員（可代純會籍會員 key-in）</option>
+                <option value="mine" {% if coach_settings.scope == 'mine' %}selected{% endif %}>只限自己有教練課合約的學員</option>
+            </select></div>
+        <div><label for="cs-history">送出後顯示上次紀錄比較</label>
+            <select id="cs-history">
+                <option value="mine" {% if coach_settings.history == 'mine' %}selected{% endif %}>只有自己的學員</option>
+                <option value="all" {% if coach_settings.history == 'all' %}selected{% endif %}>任何人（教練會看到非自己學員的歷史）</option>
+            </select></div>
+    </div>
+    <button class="btn-sm" id="cs-save" type="button">儲存設定</button>
+</div>
+<script>
+document.getElementById("cs-save").addEventListener("click", async () => {
+    const res = await fetch("/admin/inbody/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope: document.getElementById("cs-scope").value, history: document.getElementById("cs-history").value }) });
+    alert(res.ok ? "已儲存，馬上生效" : "儲存失敗，請稍後再試");
+});
+</script>
+{% endif %}
 <div id="ib-msg" class="msg"></div>
 
 <div class="ib-grid">
