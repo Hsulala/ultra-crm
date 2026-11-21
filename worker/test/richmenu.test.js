@@ -71,7 +71,7 @@ const fillAll = (areas) => areas.map((a) => (a.kind === 'tel' ? { ...a, number: 
 
 async function draftFor(call, identity, over = {}) {
   const cur = (await call('GET', `/admin/richmenu/api/${identity}`)).data;
-  return call('POST', `/admin/richmenu/api/${identity}/draft`, { json: { name: cur.name, chatBarText: cur.chatBarText, layout: cur.layout, areas: fillAll(cur.areas), imageData: GOOD(), ...over } });
+  return call('POST', `/admin/richmenu/api/${identity}/draft`, { json: { name: cur.name, chatBarText: cur.chatBarText, layout: cur.layout, areas: fillAll(cur.areas), imageData: cur.layout.startsWith('compact') ? fakePng(2500, 843) : GOOD(), ...over } });
 }
 
 test('版型：每一種版型的格子剛好鋪滿整張圖，沒有縫隙也不重疊', () => {
@@ -111,18 +111,17 @@ test('功能有開：要登入、櫃檯沒權限、店長以上看得到頁面�
   assert.ok((await call('GET', '/admin/')).text.includes('/admin/richmenu/page'));
 });
 
-test('第一次開編輯：帶入預設內容；學員版 6 格、最後一格是「聯絡我們」，教練版只有 2 格', async () => {
+test('第一次開編輯：帶入預設內容；學員版 4 格（我的課程取代合約＋預約）、教練版上 1 下 3', async () => {
   const { call, login } = setup();
   await login();
   const student = (await call('GET', '/admin/richmenu/api/student')).data;
   assert.equal(student.source, 'default');
-  assert.equal(student.layout, 'large_6');
-  assert.equal(student.areas.length, 6);
+  assert.equal(student.layout, 'large_4');
+  assert.equal(student.areas.length, 4);
   assert.equal(student.areas[0].preset, 'liff_card');
-  assert.equal(student.areas[1].preset, 'liff_my_contracts');
-  assert.deepEqual(student.areas[5], { kind: 'message', label: '', text: '聯絡我們' });
+  assert.equal(student.areas[1].preset, 'liff_my_courses');
   const coach = (await call('GET', '/admin/richmenu/api/coach')).data;
-  assert.equal(coach.layout, 'large_4');
+  assert.equal(coach.layout, 'large_1_3');
   assert.deepEqual(coach.areas.map((a) => a.preset), ['liff_checkin', 'liff_my_bookings', 'liff_schedule', 'liff_booking']);
 });
 
@@ -170,7 +169,7 @@ test('發布：建立選單→上傳圖片→把該身分的人換成新選單�
     assert.equal(create.path, '/richmenu');
     assert.deepEqual(create.body.size, { width: 2500, height: 1686 });
     assert.equal(create.body.areas.length, 4);
-    assert.deepEqual(create.body.areas[0].bounds, { x: 0, y: 0, width: 1250, height: 843 });
+    assert.deepEqual(create.body.areas[0].bounds, { x: 0, y: 0, width: 2500, height: 843 });
     assert.equal(create.body.areas[0].action.uri, 'https://liff.line.me/2007905512-Vv8dar8X/checkin/');
     assert.equal(create.body.areas[1].action.uri, 'https://liff.line.me/2007905512-Vv8dar8X/my-bookings/');
     assert.equal(upload.path, '/richmenu/menu-1/content');

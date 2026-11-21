@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<title>我的課程</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<link rel="stylesheet" href="../shared.css">
+<style>
+    .toggle-dates { width: 100%; margin-top: 12px; padding: 8px; background: #fff; border: 2px solid var(--ink); border-radius: 999px; font: inherit; font-weight: 800; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="page">
+    <div class="header">
+        <span class="eyebrow">MY COURSES</span>
+        <h1>我的課程</h1>
+        <p>接下來已排定的課，以及合約的剩餘堂數與歷年上課日期</p>
+    </div>
+    <div id="content"><div class="loading">載入中...</div></div>
+</div>
+
+<script src="../shared.js"></script>
+<script>
+    const DEV_LINE_USER_ID = "dev-student-1"; // 本機開發用
+    const AREA_NAMES = { strength: "重訓", pilates: "皮拉提斯" };
+    const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
+    const STATUS_LABELS = { active: "進行中", refunded: "已退費", free: "FREE" };
+    const STATUS_BADGE_CLASS = { active: "badge-active", refunded: "badge-refunded", free: "badge-free" };
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+
+    function today() { return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10); }
+    function dayLabel(iso) {
+        const d = new Date(iso + "T00:00:00Z");
+        const t = today();
+        const tag = iso === t ? "今天" : iso === new Date(Date.parse(t) + 86400000).toISOString().slice(0, 10) ? "明天" : "";
+        return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEK[d.getUTCDay()]}）${tag ? "　" + tag : ""}`;
+    }
+
+    function renderUpcoming(list) {
+        const upcoming = list.filter((b) => b.slot_date >= today());
+        if (!upcoming.length) return '<div class="section-title">接下來的課</div><div class="card"><div class="hint">目前沒有排定的課</div></div>';
+        const byDay = new Map();
+        for (const b of upcoming) { if (!byDay.has(b.slot_date)) byDay.set(b.slot_date, []); byDay.get(b.slot_date).push(b); }
+        return '<div class="section-title">接下來的課</div>' + [...byDay.entries()].map(([day, items]) => `
+            <div class="card"><div class="meta-row"><b>${dayLabel(day)}</b></div>${items.map((b) => `
+                <div class="booking-row">
+                    <span>${b.kind === "trial" ? "【體驗】" : ""}${esc(AREA_NAMES[b.area] || b.area)}${b.coach_name ? "｜" + esc(b.coach_name) : ""}</span>
+                    <b>${esc(b.slot_start_time.slice(0, 5))}</b>
+                </div>`).join("")}
+            </div>`).join("");
+    }
+
+    function renderContract(c) {
+        const pct = c.total_sessions > 0 ? Math.min(100, Math.round((c.used_sessions / c.total_sessions) * 100)) : 0;
+        const sharedNote = c.is_shared ? `<div class="shared-note">【1對2】與 ${esc(c.shared_with_names.join("、"))} 共用堂數</div>` : "";
+        return `
+        <div class="card">
+            <div class="card-title-row">
+                <div class="card-title">合約 #${esc(c.contract_no || c.id)}</div>
+                <span class="badge ${STATUS_BADGE_CLASS[c.status] || ""}">${esc(STATUS_LABELS[c.status] || c.status)}</span>
+            </div>
+            <div class="meta-row"><span>教練</span><b>${esc(c.coach_name)}</b></div>
+            <div class="meta-row"><span>購買日期</span><b>${esc(c.purchase_date)}</b></div>
+            <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+            <div class="meta-row"><span>已上 ${c.used_sessions} / ${c.total_sessions} 堂</span><b>剩餘 ${c.remaining_sessions} 堂</b></div>
+            ${c.expiry_date ? `<div class="meta-row"><span>到期日</span><b>${esc(c.expiry_date)}</b></div>` : ""}
+            ${sharedNote}
+            <button class="toggle-dates" data-id="${c.id}">查看上課日期（${c.used_sessions}）</button>
+            <div id="dates-${c.id}"></div>
+        </div>`;
+    }
+
+    async function toggleDates(id) {
+        const box = document.getElementById("dates-" + id);
+        if (box.dataset.open === "1") { box.innerHTML = ""; box.dataset.open = ""; return; }
+        box.innerHTML = '<div class="loading">載入中...</div>';
+        try {
+            const rows = await apiFetch(`/api/liff/contracts/${id}/sessions`, DEV_LINE_USER_ID);
+            box.dataset.open = "1";
+            box.innerHTML = rows.length
+                ? rows.map((r) => `<div class="booking-row"><span>第 ${r.session_no} 堂</span><b>${esc(r.session_date)}</b></div>`).join("")
+                : '<div class="hint">還沒有上課日期紀錄</div>';
+        } catch (err) { box.innerHTML = `<div class="error-box">${esc(err.message)}</div>`; }
+    }
+
+    async function main() {
+        const content = document.getElementById("content");
+        try {
+            const list = await apiFetch("/api/liff/bookings/mine", DEV_LINE_USER_ID);
+            if (!list) return; // 正式環境正在 liff.login() 跳轉
+            // 合約只有已綁定的學員／會員才有；訪客（只登記、約了體驗課）查不到就略過
+            let contracts = [];
+            try { contracts = (await apiFetch("/api/liff/contracts/mine", DEV_LINE_USER_ID)) || []; } catch (e) { contracts = []; }
+            content.innerHTML = renderUpcoming(list)
+                + (contracts.length ? '<div class="section-title">我的合約</div>' + contracts.map(renderContract).join("") : "");
+            content.querySelectorAll(".toggle-dates").forEach((b) => b.addEventListener("click", () => toggleDates(b.dataset.id)));
+        } catch (err) {
+            content.innerHTML = `<div class="error-box">載入失敗：${esc(err.message)}</div>`;
+        }
+    }
+
+    main();
+</script>
+</body>
+</html>

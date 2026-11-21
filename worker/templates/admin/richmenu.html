@@ -228,7 +228,7 @@ function renderLayouts() {
         wrap.appendChild(title);
         var row = document.createElement('div');
         row.className = 'rm-layouts';
-        DATA.layouts.filter(function (l) { return l.size === g[0]; }).forEach(function (l) {
+        DATA.layouts.filter(function (l) { return l.size === g[0] && (!l.hidden || l.key === S.layout); }).forEach(function (l) {
             var b = document.createElement('button');
             b.type = 'button';
             b.className = 'rm-layout' + (l.key === S.layout ? ' on' : '');

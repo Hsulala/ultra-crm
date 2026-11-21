@@ -8,17 +8,20 @@ export const SIZES = {
 export const LAYOUTS = {
   large_6: { label: '6 格（3×2）', size: 'large', cols: 3, rows: 2, cells: [[0, 0, 1, 1], [1, 0, 1, 1], [2, 0, 1, 1], [0, 1, 1, 1], [1, 1, 1, 1], [2, 1, 1, 1]] },
   large_4: { label: '4 格（2×2）', size: 'large', cols: 2, rows: 2, cells: [[0, 0, 1, 1], [1, 0, 1, 1], [0, 1, 1, 1], [1, 1, 1, 1]] },
-  large_1_2: { label: '上 1 下 2', size: 'large', cols: 2, rows: 2, cells: [[0, 0, 2, 1], [0, 1, 1, 1], [1, 1, 1, 1]] },
-  large_2_1: { label: '上 2 下 1', size: 'large', cols: 2, rows: 2, cells: [[0, 0, 1, 1], [1, 0, 1, 1], [0, 1, 2, 1]] },
-  large_l1_r2: { label: '左 1 右 2', size: 'large', cols: 2, rows: 2, cells: [[0, 0, 1, 2], [1, 0, 1, 1], [1, 1, 1, 1]] },
-  large_l2_r1: { label: '左 2 右 1', size: 'large', cols: 2, rows: 2, cells: [[0, 0, 1, 1], [0, 1, 1, 1], [1, 0, 1, 2]] },
-  large_3h: { label: '左中右 3 格', size: 'large', cols: 3, rows: 1, cells: [[0, 0, 1, 1], [1, 0, 1, 1], [2, 0, 1, 1]] },
+  large_1_3: { label: '上 1 下 3', size: 'large', cols: 3, rows: 2, cells: [[0, 0, 3, 1], [0, 1, 1, 1], [1, 1, 1, 1], [2, 1, 1, 1]] },
+  large_1_2: { hidden: true, label: '上 1 下 2', size: 'large', cols: 2, rows: 2, cells: [[0, 0, 2, 1], [0, 1, 1, 1], [1, 1, 1, 1]] },
+  large_2_1: { hidden: true, label: '上 2 下 1', size: 'large', cols: 2, rows: 2, cells: [[0, 0, 1, 1], [1, 0, 1, 1], [0, 1, 2, 1]] },
+  large_l1_r2: { label: '左大右 2', size: 'large', cols: 3, rows: 2, cells: [[0, 0, 2, 2], [2, 0, 1, 1], [2, 1, 1, 1]] },
+  large_l2_r1: { hidden: true, label: '左 2 右 1', size: 'large', cols: 2, rows: 2, cells: [[0, 0, 1, 1], [0, 1, 1, 1], [1, 0, 1, 2]] },
+  large_3h: { hidden: true, label: '左中右 3 格', size: 'large', cols: 3, rows: 1, cells: [[0, 0, 1, 1], [1, 0, 1, 1], [2, 0, 1, 1]] },
   large_2h: { label: '左右 2 格', size: 'large', cols: 2, rows: 1, cells: [[0, 0, 1, 1], [1, 0, 1, 1]] },
   large_2v: { label: '上下 2 格', size: 'large', cols: 1, rows: 2, cells: [[0, 0, 1, 1], [0, 1, 1, 1]] },
   large_1: { label: '整張 1 格', size: 'large', cols: 1, rows: 1, cells: [[0, 0, 1, 1]] },
   compact_3: { label: '左中右 3 格', size: 'compact', cols: 3, rows: 1, cells: [[0, 0, 1, 1], [1, 0, 1, 1], [2, 0, 1, 1]] },
+  compact_1_2: { label: '左 1 右 2（窄寬）', size: 'compact', cols: 3, rows: 1, cells: [[0, 0, 1, 1], [1, 0, 2, 1]] },
+  compact_2_1: { label: '左 2 右 1（寬窄）', size: 'compact', cols: 3, rows: 1, cells: [[0, 0, 2, 1], [2, 0, 1, 1]] },
   compact_2: { label: '左右 2 格', size: 'compact', cols: 2, rows: 1, cells: [[0, 0, 1, 1], [1, 0, 1, 1]] },
-  compact_l1_r2: { label: '左 1 右 2', size: 'compact', cols: 2, rows: 2, cells: [[0, 0, 1, 2], [1, 0, 1, 1], [1, 1, 1, 1]] },
+  compact_l1_r2: { hidden: true, label: '左 1 右 2', size: 'compact', cols: 2, rows: 2, cells: [[0, 0, 1, 2], [1, 0, 1, 1], [1, 1, 1, 1]] },
   compact_1: { label: '整張 1 格', size: 'compact', cols: 1, rows: 1, cells: [[0, 0, 1, 1]] },
 };
 
@@ -41,7 +44,7 @@ export function layoutAreas(key) {
 /** 給後台畫面用的版型清單（含比例） */
 export function layoutsForClient() {
   return Object.entries(LAYOUTS).map(([key, l]) => ({
-    key, label: l.label, size: l.size, width: SIZES[l.size].width, height: SIZES[l.size].height,
+    key, label: l.label, hidden: !!l.hidden, size: l.size, width: SIZES[l.size].width, height: SIZES[l.size].height,
     cells: layoutAreas(key).map((a) => a.ratio),
   }));
 }
