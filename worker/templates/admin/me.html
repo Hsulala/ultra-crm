@@ -1,0 +1,73 @@
+{% extends "admin/base.html" %}
+{% block title %}我的帳號 - Ultra Fitness 後台{% endblock %}
+{% block content %}
+<h1 class="page-title">我的帳號</h1>
+
+<div class="panel">
+    <h2>帳號資料</h2>
+    <div class="me-grid">
+        <div><span class="k">帳號</span><b>{{ current_user.username }}</b></div>
+        <div><span class="k">角色</span><b>{{ ADMIN_ROLE_LABELS[current_user.role] }}</b></div>
+        <div><span class="k">最近登入</span><b>{{ current_user.last_login_at | tpe("%Y-%m-%d %H:%M") }}</b></div>
+    </div>
+</div>
+
+<div class="panel">
+    <h2>LINE 登入</h2>
+    {% if current_user.line_user_id %}
+    <p class="me-line"><span class="pill ok">已綁定</span> LINE 名稱：<b>{{ current_user.line_display_name or "（沒有提供名稱）" }}</b>　綁定時間：{{ current_user.line_bound_at | tpe("%Y-%m-%d %H:%M") }}</p>
+    <p class="hint" style="margin:0 0 14px;">在登入頁按「用 LINE 登入」就能直接進來，不用輸入密碼。換了 LINE 帳號或不想再用 LINE 登入，可以解除後重新綁定。</p>
+    <div class="btn-row">
+        <a class="btn-ghost" href="/liff/admin-login/?mode=bind">改綁其他 LINE</a>
+        <button class="btn-sm danger" onclick="unbindMyLine()">解除 LINE 登入</button>
+    </div>
+    {% else %}
+    <p class="me-line"><span class="pill idle">尚未綁定</span></p>
+    <p class="hint" style="margin:0 0 14px;">綁定後，在登入頁按「用 LINE 登入」就能直接進來，不用記密碼。按下面的按鈕會跳到 LINE 確認身分，確認完就綁好了。</p>
+    <a class="line-bind" href="/liff/admin-login/?mode=bind">綁定我的 LINE</a>
+    {% endif %}
+</div>
+
+<div class="panel">
+    <h2>修改密碼</h2>
+    <div id="pw-msg" class="msg"></div>
+    <div class="form-row">
+        <div><label for="pw-current">目前的密碼</label><input type="password" id="pw-current" autocomplete="current-password"></div>
+        <div><label for="pw-new">新密碼（至少 {{ min_password_length }} 個字）</label><input type="password" id="pw-new" autocomplete="new-password"></div>
+        <div><label for="pw-new2">再輸入一次新密碼</label><input type="password" id="pw-new2" autocomplete="new-password"></div>
+    </div>
+    <button class="primary" onclick="changePassword()">更新密碼</button>
+</div>
+
+<style>
+    .me-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+    .me-grid > div { background: var(--soft); border: 2px solid var(--rule); border-radius: 12px; padding: 10px 14px; }
+    .me-grid .k { display: block; font-size: 12.5px; color: var(--muted); font-weight: 700; }
+    .me-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 8px; }
+    a.line-bind { display: inline-flex; align-items: center; gap: 8px; padding: 8px 22px; background: #06c755; color: #fff; border: 2.5px solid var(--ink); border-radius: 999px; box-shadow: 3px 3px 0 var(--ink); font-weight: 800; text-decoration: none; }
+    a.line-bind:hover { background: #05b34c; }
+</style>
+<script>
+    async function unbindMyLine() {
+        if (!confirm("確定要解除 LINE 登入嗎？之後要用帳號密碼登入，需要時可以再綁定。")) return;
+        const res = await fetch("/admin/me/line/unbind", { method: "POST" });
+        if (res.ok) location.href = "/admin/me/page?msg=line_unbound"; else alert("解除失敗");
+    }
+    async function changePassword() {
+        const msg = document.getElementById("pw-msg");
+        const show = (cls, text) => { msg.className = "msg " + cls; msg.style.display = "block"; msg.textContent = text; };
+        const current = document.getElementById("pw-current").value;
+        const next = document.getElementById("pw-new").value;
+        if (!current || !next) return show("error", "請填目前的密碼與新密碼");
+        if (next !== document.getElementById("pw-new2").value) return show("error", "兩次輸入的新密碼不一樣");
+        const res = await fetch("/admin/me/password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ current_password: current, new_password: next }) });
+        if (res.ok) {
+            ["pw-current", "pw-new", "pw-new2"].forEach((id) => { document.getElementById(id).value = ""; });
+            show("success", "密碼已更新，下次登入請用新密碼");
+        } else {
+            const b = await res.json().catch(() => ({}));
+            show("error", typeof b.detail === "string" ? b.detail : "更新失敗");
+        }
+    }
+</script>
+{% endblock %}

@@ -37,21 +37,33 @@ export async function requireRole(c, ...roles) {
 const LINE_ISSUER = 'https://access.line.me';
 let jwks = null;
 
-export async function lineUserId(c) {
+/**
+ * 驗證 LIFF 拿到的 LINE ID Token，回傳內容（sub＝LINE 使用者 ID、name＝LINE 名稱）。
+ * 本機開發（DEV_MODE）可以用 X-Dev-Line-User-Id 標頭代替，正式環境不會設 DEV_MODE。
+ */
+export async function verifyLineIdToken(c, idToken) {
   const env = c.env;
   const dev = c.req.header('X-Dev-Line-User-Id');
-  // 只給本機開發：正式環境不會設 DEV_MODE
-  if (env.DEV_MODE === 'true' && dev) return dev;
-  const auth = c.req.header('authorization') ?? '';
-  if (!auth.startsWith('Bearer ')) throw new HttpError(401, '缺少 Bearer Token');
+  if (env.DEV_MODE === 'true' && dev) {
+    let name = c.req.header('X-Dev-Line-Name') ?? dev;
+    try { name = decodeURIComponent(name); } catch { /* 不是編碼過的文字就照原樣 */ }
+    return { sub: dev, name };
+  }
+  if (!idToken) throw new HttpError(401, '缺少 Bearer Token');
   if (!env.LINE_CHANNEL_ID) throw new HttpError(500, 'LINE_CHANNEL_ID 尚未設定');
   jwks ??= createRemoteJWKSet(new URL('https://api.line.me/oauth2/v2.1/certs'));
   try {
-    const { payload } = await jwtVerify(auth.slice(7).trim(), jwks, { issuer: LINE_ISSUER, audience: env.LINE_CHANNEL_ID, algorithms: ['ES256', 'RS256'] });
-    return payload.sub;
+    const { payload } = await jwtVerify(idToken, jwks, { issuer: LINE_ISSUER, audience: env.LINE_CHANNEL_ID, algorithms: ['ES256', 'RS256'] });
+    return payload;
   } catch (error) {
     throw new HttpError(401, `LINE ID Token 驗證失敗：${error.message}`);
   }
+}
+
+export async function lineUserId(c) {
+  const auth = c.req.header('authorization') ?? '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : null;
+  return (await verifyLineIdToken(c, token)).sub;
 }
 
 export async function currentMember(c) {

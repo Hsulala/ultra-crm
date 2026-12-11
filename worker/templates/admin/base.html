@@ -85,7 +85,8 @@
         html.sidebar-collapsed .sidebar .nav-reset { display: none; }
 
         .sidebar .user { font-size: 13px; color: var(--muted); padding: 12px 16px 18px; overflow: hidden; border-top: 2px solid var(--ink); }
-        .sidebar .user .username { white-space: nowrap; display: block; margin-bottom: 10px; font-weight: 600; }
+        .sidebar .user .username { white-space: nowrap; display: block; margin-bottom: 10px; font-weight: 600; color: var(--muted); text-decoration: none; }
+        .sidebar .user a.username:hover { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); }
         html.sidebar-collapsed .sidebar .user .username { display: none; }
         .sidebar .user button {
             background: #fff; border: 2.5px solid var(--ink); color: var(--ink); border-radius: 999px; box-shadow: 3px 3px 0 var(--ink);
@@ -195,6 +196,7 @@
         .btn-ghost:hover { background: var(--accent-soft); transform: translate(-1px,-1px); box-shadow: 3px 3px 0 var(--ink); }
         .btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
 
+        .flash { font-size: 14.5px; font-weight: 700; padding: 10px 16px; margin-bottom: 18px; border-radius: 14px; border: 2.5px solid var(--ink); background: var(--ok-bg); color: var(--ok); box-shadow: 3px 3px 0 var(--ink); }
         .msg { font-size: 14px; font-weight: 600; padding: 9px 14px; margin-bottom: 14px; display: none; border-radius: 12px; border: 2px solid var(--ink); }
         .msg.success { background: var(--ok-bg); color: var(--ok); }
         .msg.error { background: var(--danger-bg); color: var(--danger); }
@@ -239,16 +241,18 @@
             <a href="/admin/accounts/page" data-key="accounts" class="{% if active == 'accounts' %}active{% endif %}" title="帳號管理">{{ ico("M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z") }}<span class="label">帳號管理</span></a>
             <a href="/admin/legacy-import/page" data-key="legacy-import" class="{% if active == 'legacy-import' %}active{% endif %}" title="匯入舊資料">{{ ico("M12 3v12 M7 10l5 5 5-5 M5 21h14") }}<span class="label">匯入舊資料</span></a>
             {% endif %}
+            <a href="/admin/me/page" data-key="me" class="{% if active == 'me' %}active{% endif %}" title="我的帳號">{{ ico("M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z") }}<span class="label">我的帳號</span></a>
         </nav>
         <button class="nav-reset" onclick="resetNavOrder()" title="把選單順序還原成預設">還原選單順序</button>
         <div class="user">
-            <span class="username">{{ current_user.username }}（{{ ADMIN_ROLE_LABELS[current_user.role] }}）</span>
+            <a class="username" href="/admin/me/page" title="我的帳號：改密碼、LINE 登入">{{ current_user.username }}（{{ ADMIN_ROLE_LABELS[current_user.role] }}）</a>
             <form method="post" action="/admin/logout" style="margin:0;">
                 <button type="submit">登出</button>
             </form>
         </div>
     </aside>
     <div class="container {% block container_class %}{% endblock %}">
+        {% if flash %}<div class="flash" role="status">{{ flash }}</div>{% endif %}
         {% block content %}{% endblock %}
     </div>
     <script>
@@ -287,6 +291,11 @@
             location.reload();
         }
         applyNavOrder();
+        // 提示訊息只顯示一次：把網址上的 ?msg= 拿掉，重新整理就不會再出現
+        if (new URLSearchParams(location.search).has("msg")) {
+            var u = new URL(location.href); u.searchParams.delete("msg");
+            history.replaceState(null, "", u.pathname + u.search + u.hash);
+        }
     </script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.2/Sortable.min.js"></script>
     <script>
