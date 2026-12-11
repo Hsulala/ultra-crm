@@ -63,7 +63,8 @@ test('雙向掛合約：先收款後建合約，可從收款端或合約端事�
   assert.equal((await call('POST', `/admin/revenue/${dep.id}/contract`, { contract_id: 1, payment_kind: 'deposit' })).status, 200);
   assert.equal((await call('GET', '/admin/contracts/options')).data[0].paid, 6700);
   assert.equal((await call('GET', '/admin/contracts/1/unlinked-revenue')).data.length, 0);
-  assert.match((await call('GET', '/admin/revenue/page')).text, /#A1/);
+  // 收款日期是 2026-11-02：看那個月的營收頁（不看「這個月」，測試才不會跟著日期過期）
+  assert.match((await call('GET', '/admin/revenue/page?ym=2026-11')).text, /#A1/);
   // 取消
   assert.equal((await call('POST', `/admin/revenue/${dep.id}/contract`, { contract_id: null })).status, 200);
   assert.equal((await call('GET', '/admin/contracts/options')).data[0].paid, 0);

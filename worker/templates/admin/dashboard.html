@@ -168,6 +168,13 @@
     .grid-booking ~ .grid-add-btn { position: absolute; right: 5px; bottom: 5px; width: 24px; height: 24px; border-radius: 50%; font-size: 15px; line-height: 1; padding: 0; }
     td.grid-cell:hover .grid-booking ~ .grid-add-btn { background: #fff; border: 2px solid var(--ink); }
     td.grid-cell input, td.grid-cell select { padding: 4px 6px; font-size: 11px; border-radius: 8px; margin-bottom: 3px; }
+    @media (max-width: 768px) {
+        /* 手機：教練欄位保持看得到名字的寬度，整張班表左右滑動，不要把名字擠成「NI…」 */
+        table.grid-table { table-layout: auto; width: max-content; min-width: calc(100% + 10px); }
+        table.grid-table th:not(.grid-hour-col), td.grid-cell { min-width: 84px; }
+        /* 左右滑動時，時段那一欄固定在左邊 */
+        table.grid-table .grid-hour-col { position: sticky; left: 0; z-index: 2; background: var(--panel) !important; }
+    }
 </style>
 
 <script>

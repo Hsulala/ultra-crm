@@ -102,15 +102,18 @@ export async function monthlySummary(db, year, month) {
   return { year, month, by_category: cats, by_day: Object.fromEntries(days.map((d) => [d.entry_date, fromCents(d.c)])), total: total(cats) };
 }
 
-/** 教練帶課堂數：課程紀錄算實際帶課教練；舊「課堂報表」匯入的上課紀錄算合約登記的店內教練 */
+/** 教練帶課堂數：一律算給實際上課的教練（課程紀錄、教練簽到）；舊「課堂報表」匯入、沒有預約可對的才算合約登記的店內教練 */
 export async function coachClassCounts(db, year, month) {
   const [start, end] = monthBounds(year, month);
   const rows = await db.all(`SELECT cr.actual_teaching_coach_id AS coach_id, c.course_type, count(cr.id) AS n
     FROM class_records cr JOIN contracts c ON c.id = cr.contract_id
     WHERE cr.class_date >= ? AND cr.class_date < ? GROUP BY cr.actual_teaching_coach_id, c.course_type ORDER BY cr.actual_teaching_coach_id, c.course_type`, start, end);
-  const legacy = await db.all(`SELECT c.coach_id, c.course_type, count(s.id) AS n
-    FROM contract_sessions s JOIN contracts c ON c.id = s.contract_id
-    WHERE c.coach_id IS NOT NULL AND s.session_date >= ? AND s.session_date < ? GROUP BY c.coach_id, c.course_type ORDER BY c.coach_id, c.course_type`, start, end);
+  // 扣堂紀錄：教練簽到產生的（有 booking_id）算給「實際上課、簽到的教練」（1對2 輪流上課時不一定是合約上的教練）；
+  // 舊表匯入、沒有對應預約的才算給合約上的教練
+  const legacy = await db.all(`SELECT coalesce(b.coach_id, c.coach_id) AS coach_id, c.course_type, count(s.id) AS n
+    FROM contract_sessions s JOIN contracts c ON c.id = s.contract_id LEFT JOIN bookings b ON b.id = s.booking_id
+    WHERE coalesce(b.coach_id, c.coach_id) IS NOT NULL AND s.session_date >= ? AND s.session_date < ?
+    GROUP BY coalesce(b.coach_id, c.coach_id), c.course_type ORDER BY 1, 2`, start, end);
   const byCoach = new Map();
   for (const r of [...rows, ...legacy]) {
     if (!byCoach.has(r.coach_id)) byCoach.set(r.coach_id, { strength: 0, pilates: 0 });
