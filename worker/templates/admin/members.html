@@ -1,84 +1,13 @@
 {% extends "admin/base.html" %}
 {% block title %}會員管理 - Ultra Fitness 後台{% endblock %}
 {% block content %}
-<h1 class="page-title">會員管理</h1>
-
-{% if pending %}
-<div class="panel">
-    <h2>待核對的 LINE 登記（{{ pending | length }}）</h2>
-    <p class="hint">這些人用 LINE 自己登記了姓名與手機（還不是會員，只能看自己的體驗課預約）。請確認是本人後選擇對應的會員並按「連結」，LINE 選單就會換成他的身分版；不是店內會員的請按「略過」。</p>
-    <p><button class="primary" onclick="linkSuggested()">一次連結「姓名或編號明確對到唯一一位」的人</button></p>
-    <table>
-        <thead><tr><th>LINE</th><th>登記姓名</th><th>手機</th><th>填的編號</th><th>登記時間</th><th>連到會員</th><th></th></tr></thead>
-        <tbody>
-        {% for p in pending %}
-        <tr>
-            <td>{% if p.picture_url %}<img src="{{ p.picture_url }}" alt="" style="width:28px;height:28px;border-radius:50%;vertical-align:middle;margin-right:6px;">{% endif %}{{ p.display_name or "—" }}</td>
-            <td>{{ p.name }}{% if p.same_name == 0 %} <span class="pill idle">找不到同名學員</span>{% elif p.same_name > 1 and not p.hint_ok %} <span class="pill idle">有 {{ p.same_name }} 位同名</span>{% endif %}</td>
-            <td>{{ p.phone }}</td>
-            <td>{{ p.member_hint or "—" }}{% if p.hint_ok %} <span class="pill ok">編號相符</span>{% endif %}</td>
-            <td>{{ p.created_at[:16] | replace("T", " ") }}</td>
-            <td>
-                <select id="link-{{ p.id }}">
-                    <option value="">選擇會員…</option>
-                    {% for m in linkable %}<option value="{{ m.id }}"{% if m.id == p.suggested_id %} selected{% endif %}>{{ m.name }}（{{ m.member_no }}）</option>{% endfor %}
-                </select>
-            </td>
-            <td>
-                <button class="btn-sm" onclick="linkProfile({{ p.id }})">連結</button>
-                <button class="btn-sm danger" onclick="dismissProfile({{ p.id }})">略過</button>
-            </td>
-        </tr>
-        {% endfor %}
-        </tbody>
-    </table>
+{% macro phone_icon() %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>{% endmacro %}
+<div class="page-top">
+    <h1 class="page-title">會員管理</h1>
+    <button class="primary" id="create-toggle" onclick="toggleCreate()">＋ 新增會員</button>
 </div>
-{% endif %}
-
-{% if watch and (watch.memberships or watch.contracts) %}
-<div class="panel">
-    <div class="panel-head">
-        <h2>續約追蹤</h2>
-        <span class="hint" style="margin:0;">會籍前後 {{ watch.window_days }} 天內到期、教練課剩 2 堂以下的人，方便主動提醒續約</span>
-    </div>
-    <div class="watch-grid">
-        <div>
-            <div class="watch-title">會籍快到期／剛到期（{{ watch.memberships|length }}）</div>
-            {% if watch.memberships %}
-            <table class="watch-table">
-                <tr><th>會員</th><th>到期日</th><th></th></tr>
-                {% for w in watch.memberships %}
-                <tr>
-                    <td><a href="/admin/members/{{ w.id }}/page" class="name-link">{{ w.name }}</a>{% if w.on_leave %} <span class="pill idle">請假中</span>{% endif %}{% if w.phone %}<div class="muted-sm"><a href="tel:{{ w.phone }}">{{ w.phone }}</a></div>{% endif %}</td>
-                    <td>{{ w.until }}</td>
-                    <td>{% if w.days_left < 0 %}<span class="badge badge-refunded">過期 {{ -w.days_left }} 天</span>{% elif w.days_left == 0 %}<span class="badge badge-refunded">今天到期</span>{% else %}<span class="badge">剩 {{ w.days_left }} 天</span>{% endif %}</td>
-                </tr>
-                {% endfor %}
-            </table>
-            {% else %}<div class="empty" style="padding:10px 0;">沒有</div>{% endif %}
-        </div>
-        <div>
-            <div class="watch-title">教練課快上完（{{ watch.contracts|length }}）</div>
-            {% if watch.contracts %}
-            <table class="watch-table">
-                <tr><th>學員</th><th>教練</th><th>剩餘</th><th>最近上課</th></tr>
-                {% for w in watch.contracts %}
-                <tr>
-                    <td>{% for st in w.students %}<a href="/admin/members/{{ st.id }}/page" class="name-link">{{ st.name }}</a>{% if not loop.last %}、{% endif %}{% endfor %}</td>
-                    <td>{{ w.coach_name }}<span class="muted-sm">・{{ w.course_label }}</span></td>
-                    <td>{% if w.remaining <= 0 %}<span class="badge badge-refunded">已上完</span>{% else %}<span class="badge">剩 {{ w.remaining }} 堂</span>{% endif %}</td>
-                    <td>{{ w.last_session or "—" }}</td>
-                </tr>
-                {% endfor %}
-            </table>
-            {% else %}<div class="empty" style="padding:10px 0;">沒有</div>{% endif %}
-        </div>
-    </div>
-</div>
-{% endif %}
-
-<div class="panel">
-    <h2>新增會員 / 教練</h2>
+<div class="panel create-panel" id="create-panel" hidden>
+    <div class="panel-head"><h2>新增會員 / 教練</h2><button class="btn-sm" onclick="toggleCreate(false)">收起</button></div>
     <p class="hint">選會籍方案就會自動算出迄日（也可以手動改）。在「營收」登記會籍並填客人姓名時，系統會自動延長會籍，通常不用在這裡填。單次會籍不用填。</p>
     <div id="create-msg" class="msg"></div>
     <div class="form-row">
@@ -126,33 +55,123 @@
     </div>
 </div>
 
-<div class="panel" id="member-list">
-    <h2>會員名單（共 {{ total }} 位）</h2>
-    <div class="form-row" style="margin-bottom:16px;">
-        <div style="flex: 2 1 240px;">
-            <input type="search" id="f-search" placeholder="搜尋姓名、會員編號或電話" value="{{ q }}" onkeydown="if(event.key==='Enter') doSearch()" enterkeyhint="search">
+
+{% if pending %}
+<div class="panel">
+    <h2>待核對的 LINE 登記（{{ pending | length }}）</h2>
+    <p class="hint">這些人用 LINE 自己登記了姓名與手機（還不是會員，只能看自己的體驗課預約）。請確認是本人後選擇對應的會員並按「連結」，LINE 選單就會換成他的身分版；不是店內會員的請按「略過」。</p>
+    <p><button class="primary" onclick="linkSuggested()">一次連結「姓名或編號明確對到唯一一位」的人</button></p>
+    <table>
+        <thead><tr><th>LINE</th><th>登記姓名</th><th>手機</th><th>填的編號</th><th>登記時間</th><th>連到會員</th><th></th></tr></thead>
+        <tbody>
+        {% for p in pending %}
+        <tr>
+            <td>{% if p.picture_url %}<img src="{{ p.picture_url }}" alt="" style="width:28px;height:28px;border-radius:50%;vertical-align:middle;margin-right:6px;">{% endif %}{{ p.display_name or "—" }}</td>
+            <td>{{ p.name }}{% if p.same_name == 0 %} <span class="pill idle">找不到同名學員</span>{% elif p.same_name > 1 and not p.hint_ok %} <span class="pill idle">有 {{ p.same_name }} 位同名</span>{% endif %}</td>
+            <td>{{ p.phone }}</td>
+            <td>{{ p.member_hint or "—" }}{% if p.hint_ok %} <span class="pill ok">編號相符</span>{% endif %}</td>
+            <td>{{ p.created_at[:16] | replace("T", " ") }}</td>
+            <td>
+                <select id="link-{{ p.id }}">
+                    <option value="">選擇會員…</option>
+                    {% for m in linkable %}<option value="{{ m.id }}"{% if m.id == p.suggested_id %} selected{% endif %}>{{ m.name }}（{{ m.member_no }}）</option>{% endfor %}
+                </select>
+            </td>
+            <td>
+                <button class="btn-sm" onclick="linkProfile({{ p.id }})">連結</button>
+                <button class="btn-sm danger" onclick="dismissProfile({{ p.id }})">略過</button>
+            </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+{% if watch and (watch.memberships or watch.contracts) %}
+<div class="panel">
+    <div class="panel-head">
+        <h2>續約追蹤</h2>
+        <span class="hint" style="margin:0;">會籍前後 {{ watch.window_days }} 天內到期、教練課剩 2 堂以下的人，方便主動提醒續約</span>
+    </div>
+    <div class="watch-grid">
+        <div>
+            <div class="watch-title">會籍快到期／剛到期（{{ watch.memberships|length }}）</div>
+            {% if watch.memberships %}
+            <table class="watch-table">
+                <tr><th>會員</th><th>到期日</th><th></th></tr>
+                {% for w in watch.memberships %}
+                <tr>
+                    <td><a href="/admin/members/{{ w.id }}/page" class="name-link">{{ w.name }}</a>{% if w.on_leave %} <span class="pill leave-pill">請假中</span>{% endif %}{% if w.phone %}<div class="muted-sm"><a href="tel:{{ w.phone }}">{{ w.phone }}</a></div>{% endif %}</td>
+                    <td>{{ w.until }}</td>
+                    <td>{% if w.days_left < 0 %}<span class="badge badge-refunded">過期 {{ -w.days_left }} 天</span>{% elif w.days_left == 0 %}<span class="badge badge-refunded">今天到期</span>{% else %}<span class="badge">剩 {{ w.days_left }} 天</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </table>
+            {% else %}<div class="empty" style="padding:10px 0;">沒有</div>{% endif %}
         </div>
         <div>
-            <select id="f-kind" onchange="doSearch()">
-                <option value="" {% if not kind %}selected{% endif %}>全部身分</option>
-                <option value="student" {% if kind == "student" %}selected{% endif %}>學員（店內教練課）</option>
-                <option value="membership" {% if kind == "membership" %}selected{% endif %}>會員（只買會籍）</option>
-                <option value="venue_student" {% if kind == "venue_student" %}selected{% endif %}>場租學生</option>
-                <option value="coach" {% if kind == "coach" %}selected{% endif %}>教練</option>
-                <option value="on_leave" {% if kind == "on_leave" %}selected{% endif %}>請假中</option>
-            </select>
-        </div>
-        <div style="display:flex; align-items:flex-end;">
-            <button class="primary" onclick="doSearch()">搜尋</button>
+            <div class="watch-title">教練課快上完（{{ watch.contracts|length }}）</div>
+            {% if watch.contracts %}
+            <table class="watch-table">
+                <tr><th>學員</th><th>教練</th><th>剩餘</th><th>最近上課</th></tr>
+                {% for w in watch.contracts %}
+                <tr>
+                    <td>{% for st in w.students %}<a href="/admin/members/{{ st.id }}/page" class="name-link">{{ st.name }}</a>{% if not loop.last %}、{% endif %}{% endfor %}</td>
+                    <td>{{ w.coach_name }}<span class="muted-sm">・{{ w.course_label }}</span></td>
+                    <td>{% if w.remaining <= 0 %}<span class="badge badge-refunded">已上完</span>{% else %}<span class="badge">剩 {{ w.remaining }} 堂</span>{% endif %}</td>
+                    <td>{{ w.last_session or "—" }}</td>
+                </tr>
+                {% endfor %}
+            </table>
+            {% else %}<div class="empty" style="padding:10px 0;">沒有</div>{% endif %}
         </div>
     </div>
+</div>
+{% endif %}
+
+<div class="panel" id="member-list">
+    <h2>會員名單（共 {{ total }} 位）</h2>
+    <div class="search-row">
+        <input type="search" id="f-search" placeholder="搜尋姓名、會員編號或電話" value="{{ q }}" onkeydown="if(event.key==='Enter') doSearch()" enterkeyhint="search" aria-label="搜尋會員">
+        <input type="hidden" id="f-kind" value="{{ kind }}">
+        <button class="primary" onclick="doSearch()">搜尋</button>
+    </div>
+    <div class="chips" aria-label="身分篩選">
+        {% for key, label, tip in [["", "全部", ""], ["student", "學員", "上店內教練課"], ["membership", "會籍會員", "只買會籍"], ["venue_student", "場租學生", ""], ["coach", "教練", ""], ["on_leave", "請假中", "會籍請假中"]] %}
+        <a class="chip{% if kind == key %} on{% endif %}" href="/admin/members/page?{% if q %}q={{ q|urlencode }}&{% endif %}{% if key %}kind={{ key }}{% endif %}#member-list"{% if tip %} title="{{ tip }}"{% endif %}{% if kind == key %} aria-current="true"{% endif %}>{{ label }}</a>
+        {% endfor %}
+    </div>
     {% if members %}
+    <div class="mlist">
+        {% for m in members %}
+        <div class="mrow{% if not m.is_active %} is-off{% endif %}">
+            <a class="mrow-main" href="/admin/members/{{ m.id }}/page">
+                <span class="ava ava-{{ m.kind }}">{{ m.name|first }}</span>
+                <span class="mrow-body">
+                    <span class="mrow-name">{{ m.name }}</span>
+                    <span class="mrow-meta">{{ m.member_no }}・{{ {"student": "學員", "membership": "會籍會員", "venue_student": "場租學生", "coach": "教練"}[m.kind] if m.kind else "未設定" }}{% if m.line_user_id %}・LINE 已綁定{% endif %}</span>
+                    {% if (not m.is_active) or m.leave or m.membership_active_until %}
+                    <span class="mrow-tags">
+                        {% if not m.is_active %}<span class="pill off">已停用</span>{% endif %}
+                        {% if m.leave %}<span class="pill leave-pill">請假中・至 {{ m.leave.end_date[5:] | replace("-", "/") }}</span>{% endif %}
+                        {% if m.membership_active_until %}{% if m.ms_days_left < 0 %}<span class="pill off">會籍過期 {{ -m.ms_days_left }} 天</span>{% elif m.ms_days_left <= 14 %}<span class="pill warn">會籍剩 {{ m.ms_days_left }} 天</span>{% else %}<span class="pill ok">會籍到 {{ m.membership_active_until }}</span>{% endif %}{% endif %}
+                    </span>
+                    {% endif %}
+                </span>
+                {% if not m.phone %}<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>{% endif %}
+            </a>
+            {% if m.phone %}<a class="call-btn" href="tel:{{ m.phone }}" aria-label="打電話給{{ m.name }}">{{ phone_icon() }}</a>{% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    <div class="m-desktop">
     <table>
         <tr><th>會員編號</th><th>姓名</th><th>電話</th><th>身分</th><th>會籍起訖日</th><th>綁定狀態</th><th>操作</th></tr>
         {% for m in members %}
         <tr id="row-{{ m.id }}">
             <td>{{ m.member_no }}</td>
-            <td><a href="/admin/members/{{ m.id }}/page" class="name-link" title="看會員詳細資料">{{ m.name }}</a>{% if not m.is_active %} <span class="badge" style="background:#eeedea;color:#5d5c58;">已停用</span>{% endif %}{% if m.leave %} <span class="pill idle" title="{{ m.leave.start_date }}～{{ m.leave.end_date }}">請假中</span>{% endif %}</td>
+            <td><a href="/admin/members/{{ m.id }}/page" class="name-link" title="看會員詳細資料">{{ m.name }}</a>{% if not m.is_active %} <span class="badge" style="background:#eeedea;color:#5d5c58;">已停用</span>{% endif %}{% if m.leave %} <span class="pill leave-pill" title="{{ m.leave.start_date }}～{{ m.leave.end_date }}">請假中</span>{% endif %}</td>
             <td>{{ m.phone or "—" }}</td>
             <td><span class="badge badge-{{ m.kind }}">{{ {"student": "學員", "membership": "會員", "venue_student": "場租學生", "coach": "教練"}[m.kind] if m.kind else "未設定" }}</span></td>
             <td id="membership-display-{{ m.id }}">
@@ -183,6 +202,7 @@
         </tr>
         {% endfor %}
     </table>
+    </div>
     {% if pages > 1 %}
     <div style="display:flex; gap:14px; justify-content:center; margin-top:14px; font-size:14px;">
         {% if page > 1 %}<a href="/admin/members/page?q={{ q|urlencode }}&kind={{ kind }}&page={{ page - 1 }}#member-list" style="font-weight:700">上一頁</a>{% endif %}
@@ -205,6 +225,35 @@
     .muted-sm { color: var(--muted); font-size: 12.5px; }
     @media (max-width: 900px) { .watch-grid { grid-template-columns: 1fr; } }
     input[type=search] { -webkit-appearance: none; appearance: none; }
+    .page-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+    .page-top .primary { margin-top: 4px; }
+    .search-row { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; }
+    .search-row input[type=search] { flex: 1; }
+    .search-row .primary { flex: none; padding: 8px 18px; }
+    .chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; margin: -4px 0 12px; scrollbar-width: none; }
+    .chips::-webkit-scrollbar { display: none; }
+    .chip { flex: none; padding: 4px 14px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; color: var(--ink); font-size: 13.5px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+    .chip:hover { background: var(--accent-soft); }
+    .chip.on { background: var(--ink); color: #fff; }
+    /* 手機：名單改成一列一位（頭像、姓名、會籍狀態），點整列進詳細頁，右邊直接撥電話 */
+    .mlist { display: none; }
+    .mrow { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-top: 1.5px solid var(--rule); }
+    .mrow:first-child { border-top: 0; padding-top: 4px; }
+    .mrow-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; -webkit-tap-highlight-color: transparent; }
+    .mrow-main:active { opacity: .7; }
+    .mrow-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .mrow-name { font-size: 16.5px; font-weight: 900; line-height: 1.3; overflow-wrap: anywhere; }
+    .mrow-meta { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+    .mrow-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+    .mrow-tags .pill { font-size: 12px; padding: 0 9px; border-width: 1.5px; }
+    .mrow .chev { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+    .mrow.is-off .mrow-name { color: var(--muted); }
+    .mrow .call-btn { width: 40px; height: 40px; }
+    @media (max-width: 768px) {
+        .mlist { display: block; }
+        .m-desktop { display: none; }
+        .page-top .primary { padding: 7px 16px; }
+    }
 </style>
 
 <div class="panel" style="font-size:13px; color:#666;">
@@ -213,6 +262,14 @@
 </div>
 
 <script>
+    function toggleCreate(open) {
+        const panel = document.getElementById("create-panel");
+        const show = open ?? panel.hidden;
+        panel.hidden = !show;
+        document.getElementById("create-toggle").hidden = show;
+        if (show) { panel.scrollIntoView({ block: "start", behavior: "smooth" }); setTimeout(() => document.getElementById("f-name").focus({ preventScroll: true }), 250); }
+    }
+
     function doSearch() {
         const q = document.getElementById("f-search").value.trim();
         const kind = document.getElementById("f-kind").value;

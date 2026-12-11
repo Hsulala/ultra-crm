@@ -10,6 +10,12 @@ import { MOVEMENT_TYPE_LABELS, SHIFT_ORDER } from './services/cash.js';
 import { FLASH_MESSAGES } from './services/staff.js';
 
 nunjucks.installJinjaCompat();
+// Jinja2 的字串切片（'2026-12-09'[5:]）結果是字串；nunjucks 的相容層會切成字元陣列，印出來變成「1,2,-,0,9」。字串就接回字串
+const compatLookup = nunjucks.runtime.memberLookup;
+nunjucks.runtime.memberLookup = function memberLookup(obj, ...rest) {
+  const value = compatLookup.call(this, obj, ...rest);
+  return rest.length === 3 && typeof obj === 'string' && Array.isArray(value) ? value.join('') : value;
+};
 
 // Python 的真假值：None、False、0、''、空清單、空字典都是假
 const pyBool = (v) => {

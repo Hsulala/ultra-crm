@@ -9,7 +9,7 @@ import { fromCents, money } from '../lib/money.js';
 import { pyDumps, PyFloat } from '../lib/pyjson.js';
 import { render } from '../render.js';
 import { monthAvailabilityAll, SHIFTS as SHIFT_KEYS } from '../services/availability.js';
-import { buildDayGrid, bookingOut, cancelBooking, cancelTrialBooking, cancelVenueBooking, createBooking, createTrialBooking, createVenueBooking } from '../services/bookings.js';
+import { buildDayGrid, bookingOut, cancelBooking, cancelTrialBooking, cancelVenueBooking, createBooking, createTrialBooking, createVenueBooking, upcomingClasses } from '../services/bookings.js';
 import { activeContractsForCoach, contractOut, createContract, membersForContract, membersForContracts } from '../services/contracts.js';
 import {
   ADMIN_ROLE_LABELS, ITEM_CATEGORIES, adminAccountOut, assignShift, bindingCodeOut, createAdminAccount, generateBindingCode,
@@ -19,7 +19,7 @@ import { CATEGORY_LABELS, CONTRACT_LABEL_SQL, PAYMENT_KIND_LABELS, applyMembersh
 import * as cash from '../services/cash.js';
 import { runImport } from '../services/legacy.js';
 import { dismissProfile, linkAllSuggested, linkProfileToMember, pendingWithSuggestions } from '../services/profiles.js';
-import { LEAVE_REASONS, createLeave, currentLeaves, deleteLeave, endLeave } from '../services/leaves.js';
+import { LEAVE_REASONS, createLeave, currentLeaves, daysBetween, deleteLeave, endLeave } from '../services/leaves.js';
 import { KIND_LABELS, memberProfile, renewalWatch } from '../services/memberProfile.js';
 import { MEMBER_KIND_SQL, releaseMenu } from '../services/people.js';
 
@@ -122,7 +122,7 @@ export async function dashboard(c) {
   const p = taipeiParts(nowMs());
   const canWork = ['manager', 'front_desk', 'super_admin'].includes(user.role);
   // 彼此無關的查詢同時送出
-  const [daily, monthly, courseCount, venueCount, cashCents, grid, venueRows, entries, itemsJs, payments, shiftStatus] = await Promise.all([
+  const [daily, monthly, courseCount, venueCount, cashCents, grid, venueRows, entries, itemsJs, payments, shiftStatus, visitorCount] = await Promise.all([
     dailySummary(db, today),
     monthlySummary(db, p.year, p.month),
     db.value("SELECT count(*) FROM bookings WHERE slot_date = ? AND status <> 'cancelled'", today),
@@ -134,8 +134,16 @@ export async function dashboard(c) {
     canWork ? itemsJson(db) : null,
     canWork ? paymentMethodSuggestions(db) : null,
     canWork ? cash.dayStatus(db, today) : null,
+    db.value('SELECT count(DISTINCT member_id) FROM checkins WHERE visit_date = ?', today),
   ]);
   const todayBookings = Number(courseCount) + Number(venueCount);
+  // 「今天」卡片（只在看今天的時候顯示）：日期、問候、進館人數、接下來的課
+  const todayCard = target === today ? {
+    label: `${Number(today.slice(5, 7))}/${Number(today.slice(8, 10))}（${'日一二三四五六'[new Date(`${today}T00:00:00Z`).getUTCDay()]}）`,
+    greeting: p.hour < 11 ? '早安' : p.hour < 18 ? '午安' : '晚安',
+    visitors: Number(visitorCount),
+    ...upcomingClasses(grid, p.hour),
+  } : null;
   const todayCash = Number(cashCents) / 100;
   const contractOptions = Object.fromEntries(grid.columns.map((col) => [String(col.coach_id), col.contract_options]));
   const venueOptions = venueRows.map((v) => ({ id: v.id, name: v.name }));
@@ -150,7 +158,7 @@ export async function dashboard(c) {
     current_shift: cash.currentShift(),
   } : {};
   return render(c, 'admin/dashboard.html', {
-    current_user: user, active: 'dashboard', can_work: canWork, ...workbench,
+    current_user: user, active: 'dashboard', can_work: canWork, ...workbench, today_card: todayCard,
     today_revenue: daily.total, month_revenue: monthly.total, today_booking_count: todayBookings, today_cash_sales: todayCash,
     target_date: target, prev_date: addDays(target, -1), next_date: addDays(target, 1), is_today: target === today,
     hours: grid.hours, columns: grid.columns, venue_columns: grid.venue_columns, pilates_cells: grid.pilates_cells,
@@ -293,7 +301,10 @@ admin.get('/members/page', async (c) => {
   page = Math.min(Math.max(page, 1), pages);
   const members = await db.all(`SELECT m.*, (${MEMBER_KIND_SQL}) AS kind FROM members m ${where} ORDER BY m.created_at DESC, m.id DESC LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`, ...args);
   const onLeave = await currentLeaves(db, members.map((m) => m.id), today);
-  for (const m of members) m.leave = onLeave.get(m.id) ?? null;
+  for (const m of members) {
+    m.leave = onLeave.get(m.id) ?? null;
+    m.ms_days_left = m.membership_active_until ? daysBetween(today, m.membership_active_until) : null;
+  }
   // 續約追蹤只在沒有搜尋／篩選時顯示（找人時名單直接在上面，不被擋住）
   const [{ pending, linkable }, watch] = await Promise.all([pendingWithSuggestions(db), q || kind ? null : renewalWatch(db, today)]);
   return render(c, 'admin/members.html', { current_user: user, active: 'members', pending, linkable, members, q: q ?? '', kind, page, pages, total, watch, today });
