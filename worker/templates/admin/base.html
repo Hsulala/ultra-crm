@@ -117,6 +117,9 @@
             html.sidebar-collapsed .sidebar nav a .ico { margin-right: 12px; }
             .sidebar .collapse-toggle { display: none; }
             .container, html.sidebar-collapsed .container { margin-left: 0; padding: 20px 14px 60px; }
+            /* 手機：表格欄位不要被擠成一個字一行（姓名、按鈕直排），維持一行、整張表在面板裡左右滑動 */
+            .panel table:not(.grid-table):not(.wb-table) :is(th, td) { white-space: nowrap; }
+            .panel table:not(.grid-table):not(.wb-table) td:is([colspan], .wrap) { white-space: normal; }
         }
 
         /* ---------- 標題與面板 ---------- */
@@ -168,9 +171,16 @@
 
         /* ---------- 表單 ---------- */
         .form-row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
-        .form-row > div { flex: 1; min-width: 150px; }
+        .form-row > div { flex: 1; min-width: min(150px, 100%); }
         label { display: block; font-size: 13.5px; font-weight: 700; color: var(--ink); margin-bottom: 4px; }
-        input, select, textarea { width: 100%; padding: 8px 12px; border: 2px solid var(--ink); border-radius: 10px; font: inherit; font-size: 14.5px; color: var(--ink); background: #fff; }
+        .field-hint { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-top: 3px; line-height: 1.4; }
+        input, select, textarea { width: 100%; min-width: 0; max-width: 100%; padding: 8px 12px; border: 2px solid var(--ink); border-radius: 10px; font: inherit; font-size: 14.5px; color: var(--ink); background: #fff; }
+        /* iPhone 的日期／時間欄位有自己的最小寬度，不照格子寬度走，會撐出去蓋到旁邊的欄位（10/26 手機跑版）。
+           拿掉原生外觀後就會乖乖照 width 縮放；高度補回跟其他輸入框一樣，日期文字靠左 */
+        input[type=date], input[type=time], input[type=month], input[type=datetime-local] { -webkit-appearance: none; appearance: none; display: block; min-height: calc(1.5em + 20px); }
+        input::-webkit-date-and-time-value { text-align: left; }
+        /* 可打字搜尋的欄位：右側放一個放大鏡當提示（以前把提示字接在 placeholder 後面，手機上會被截掉） */
+        .combo input { padding-right: 34px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235d5c58' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.6-3.6'/%3E%3C/svg%3E") no-repeat right 11px center / 16px 16px; }
         textarea { resize: vertical; margin-bottom: 14px; }
         input[type=checkbox], input[type=radio] { width: auto; accent-color: var(--accent); }
         input:focus, select:focus, textarea:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -185,7 +195,7 @@
         button.primary:hover, .btn-outline:hover { transform: translate(-1px,-1px); box-shadow: 4px 4px 0 var(--ink); }
         button.primary:active, .btn-outline:active { transform: translate(2px,2px); box-shadow: 1px 1px 0 var(--ink); }
 
-        .btn-sm { font: inherit; font-size: 13px; font-weight: 700; padding: 3px 14px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; color: var(--ink); cursor: pointer; box-shadow: 2px 2px 0 var(--ink); transition: transform .08s, box-shadow .08s; }
+        .btn-sm { font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap; padding: 3px 14px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; color: var(--ink); cursor: pointer; box-shadow: 2px 2px 0 var(--ink); transition: transform .08s, box-shadow .08s; }
         .btn-sm:hover { background: var(--accent-soft); transform: translate(-1px,-1px); box-shadow: 3px 3px 0 var(--ink); }
         .btn-sm:active { transform: translate(1px,1px); box-shadow: 1px 1px 0 var(--ink); }
         .btn-sm.danger { color: var(--danger); border-color: var(--danger); box-shadow: 2px 2px 0 var(--danger); }
@@ -304,6 +314,8 @@
         }
     </script>
     <script>
+    // 名字等使用者輸入的文字放進 innerHTML 前一律跳脫（姓名裡有 < 或 & 也不會壞掉）
+    function escHtml(s) { return String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch])); }
     // 把 <select data-combo> 變成可打字搜尋：原本的 select 留著（隱藏）保存選到的值，其他程式照樣讀 select.value
     function enhanceCombo(sel) {
         if (sel.dataset.comboReady) return;
@@ -311,7 +323,7 @@
         const opts = [...sel.options].filter((o) => o.value).map((o) => ({ value: o.value, text: o.textContent.trim(), group: o.parentElement.tagName === "OPTGROUP" ? o.parentElement.label : "" }));
         const placeholder = (sel.options[0] && !sel.options[0].value) ? sel.options[0].textContent.trim() : "輸入關鍵字搜尋";
         const wrap = document.createElement("div"); wrap.className = "combo";
-        const input = document.createElement("input"); input.type = "text"; input.placeholder = placeholder + "（可打字搜尋）"; input.autocomplete = "off";
+        const input = document.createElement("input"); input.type = "text"; input.placeholder = placeholder; input.title = "可以直接打字搜尋"; input.autocomplete = "off"; input.setAttribute("enterkeyhint", "done");
         const list = document.createElement("div"); list.className = "combo-list";
         sel.parentNode.insertBefore(wrap, sel); wrap.appendChild(input); wrap.appendChild(list); wrap.appendChild(sel);
         sel.style.display = "none";
@@ -322,7 +334,7 @@
             shown = opts.filter((o) => words.every((w) => (o.text + " " + o.group).toLowerCase().includes(w))).slice(0, 60);
             active = shown.length ? 0 : -1;
             list.innerHTML = shown.length
-                ? shown.map((o, i) => `<div class="combo-item${i === active ? " active" : ""}" data-i="${i}"><span>${o.text}</span>${o.group ? `<small>${o.group}</small>` : ""}</div>`).join("")
+                ? shown.map((o, i) => `<div class="combo-item${i === active ? " active" : ""}" data-i="${i}"><span>${escHtml(o.text)}</span>${o.group ? `<small>${escHtml(o.group)}</small>` : ""}</div>`).join("")
                 : `<div class="combo-empty">找不到符合的項目</div>`;
             list.classList.add("open");
         }
