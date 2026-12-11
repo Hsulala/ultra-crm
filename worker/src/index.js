@@ -11,6 +11,7 @@ import { richMenuConfig } from './richmenu.config.js';
 import { checkinRoutes } from './routes/checkin.js';
 import { inbodyAdmin, inbodyFiles } from './routes/inbody.js';
 import { bootstrapAdmin } from './services/people.js';
+import { autoMigrateHost, ensureSchema } from './lib/migrate.js';
 
 const app = new Hono({ strict: true });
 let bootstrapped = false;
@@ -19,6 +20,8 @@ app.use('*', async (c, next) => {
   if (!c.env.SESSION_SECRET_KEY || c.env.SESSION_SECRET_KEY.length < 32) {
     return c.text('設定有誤：SESSION_SECRET_KEY 至少需要 32 個字元（Worker secret）', 500);
   }
+  // 上線後第一個請求：自動套用還沒套用的資料庫變更（預覽網址 *.workers.dev 不套用）
+  if (autoMigrateHost(new URL(c.req.url).hostname)) await ensureSchema(c.env.DB);
   const db = wrap(c.env.DB);
   c.set('db', db);
   if (!bootstrapped) { await bootstrapAdmin(db, c.env); bootstrapped = true; }
@@ -56,7 +59,7 @@ async function scheduled(event, env, ctx) {
   const { wrap } = await import('./lib/db.js');
   const { unbindExpiredMemberships } = await import('./services/people.js');
   const { taipeiToday } = await import('./lib/time.js');
-  ctx.waitUntil(unbindExpiredMemberships(wrap(env.DB), env, taipeiToday()));
+  ctx.waitUntil(ensureSchema(env.DB).then(() => unbindExpiredMemberships(wrap(env.DB), env, taipeiToday())));
 }
 
 export default { fetch: app.fetch, scheduled };

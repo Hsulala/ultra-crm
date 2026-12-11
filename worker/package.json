@@ -2,7 +2,7 @@
   "name": "ultra-crm-worker",
   "version": "1.0.0",
   "scripts": {
-    "build": "node scripts/build-templates.mjs && node scripts/copy-assets.mjs",
+    "build": "node scripts/build-templates.mjs && node scripts/build-migrations.mjs && node scripts/copy-assets.mjs",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "test": "npm run build && node --test test/*.test.js"

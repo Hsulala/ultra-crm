@@ -3,3 +3,4 @@ public/
 src/templates.gen.js
 .wrangler/
 .dev.vars
+src/migrations.gen.js
