@@ -234,6 +234,29 @@ export const venueBookingOut = (b) => ({
 
 const names = (members) => members.map((m) => m.name).join('、');
 
+/**
+ * 總覽「今天」卡片：從當天的課表（buildDayGrid 的結果）整理出還沒上的課，照時間排，同一個時段放在一起。
+ * nowHour＝台北現在幾點；正在上的那一堂（同一個小時）也算「還沒上完」。已點名完成、未到的不列。
+ */
+export function upcomingClasses(grid, nowHour) {
+  const all = [];
+  const add = (h, b, coach, area) => all.push({
+    hour: Number(String(h).slice(0, 2)), time: String(h).slice(0, 5), who: b.students ?? b.label, coach, area,
+    done: b.status === 'completed' || b.status === 'no_show',
+  });
+  for (const col of grid.columns) for (const h of grid.hours) for (const b of col.cells[h] ?? []) add(h, b, col.coach_name, '重訓');
+  for (const h of grid.hours) for (const b of grid.pilates_cells[h] ?? []) add(h, b, b.coach, '皮拉提斯');
+  for (const col of grid.venue_columns) for (const h of grid.hours) for (const b of col.cells[h] ?? []) add(h, b, b.coach, null);
+  const left = all.filter((x) => !x.done && x.hour >= nowHour).sort((a, b) => a.hour - b.hour);
+  const slots = [];
+  for (const x of left) {
+    const last = slots[slots.length - 1];
+    if (last && last.time === x.time) last.classes.push(x);
+    else slots.push({ time: x.time, now: x.hour === nowHour, classes: [x] });
+  }
+  return { booked: all.length, left: left.length, next: slots[0] ?? null, later: slots.slice(1, 4) };
+}
+
 /** 總覽頁的當天網格（對應 build_day_grid）；所有查詢一次送出 */
 export async function buildDayGrid(db, date) {
   const ACTIVE_COACHES = "SELECT id FROM members WHERE role = 'coach' AND is_active = 1";

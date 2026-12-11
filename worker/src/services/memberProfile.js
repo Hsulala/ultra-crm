@@ -43,7 +43,10 @@ export async function memberProfile(db, memberId, today = taipeiToday()) {
   const last = new Map(lastSessions.map((r) => [r.contract_id, r.d]));
   const until = member.membership_active_until;
   const onLeave = leaves.find((l) => l.start_date <= today && l.end_date >= today) ?? null;
+  // 頁面最上方的數字卡：進行中合約的剩餘堂數合計
+  const open = contracts.filter((c) => c.status !== 'refunded' && c.total_sessions > c.used_sessions);
   return {
+    summary: { sessions_left: open.reduce((n, c) => n + (c.total_sessions - c.used_sessions), 0), open_contracts: open.length },
     member: { ...member, kind_label: KIND_LABELS[member.kind] ?? '' },
     line_profile: profile,
     membership: until ? {

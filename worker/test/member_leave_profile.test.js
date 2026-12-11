@@ -168,7 +168,7 @@ test('會員名單：可用電話搜尋（有沒有分隔號都行）、篩選�
     assert.doesNotMatch((await call('GET', '/admin/members/page?q=12')).text, /甲會員/);
     // 續約追蹤：丙 12/20 到期（剩 10 天）、丁 12/01 到期（過期 9 天）、乙的 A1 剩 1 堂；甲 12/31 到期超過 14 天不列
     const page = (await call('GET', '/admin/members/page')).text;
-    const watch = page.slice(page.indexOf('續約追蹤'), page.indexOf('新增會員'));
+    const watch = page.slice(page.indexOf('續約追蹤'), page.indexOf('會員名單（共'));
     assert.match(watch, /丙會員[\s\S]*剩 10 天/);
     assert.match(watch, /丁過期[\s\S]*過期 9 天/);
     assert.match(watch, /乙學員[\s\S]*剩 1 堂/);
