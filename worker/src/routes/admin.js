@@ -1,8 +1,9 @@
 // 後台（對應 app/routers/admin/*.py）。權限規則照原本：require_role 列出的角色＋super_admin。
 import { Hono } from 'hono';
-import { currentAdmin, requireRole, verifyPassword } from '../lib/auth.js';
+import { currentAdmin, requireRole, verifyLineIdToken, verifyPassword } from '../lib/auth.js';
 import { HttpError, fail, parseBody, pathId, queryParam, readJson } from '../lib/http.js';
-import { clearSession, writeSession } from '../lib/session.js';
+import { clearSession, readSession, writeSession } from '../lib/session.js';
+import { MIN_PASSWORD_LENGTH, bindLine, findByLine, markLogin, pendingLine, pendingLineSession, setPassword, unbindLine } from '../services/staff.js';
 import { addDays, isDate, monthBounds, monthWeeks, nowMs, pad, taipeiParts, taipeiToday } from '../lib/time.js';
 import { fromCents, money } from '../lib/money.js';
 import { pyDumps, PyFloat } from '../lib/pyjson.js';
@@ -31,22 +32,82 @@ const itemsJson = async (db) => {
 };
 
 // ---------- 登入 ----------
-admin.get('/login', (c) => render(c, 'admin/login.html', { denied: Boolean(Number(c.req.query('denied') ?? 0)), error: null }));
+// 登入頁：一般帳密，或「用 LINE 登入」（/liff/admin-login/ 用 LIFF 拿 LINE ID Token 再送到 /admin/login/line）。
+// 還沒綁定的 LINE：登入頁會請他輸入一次帳密，登入成功就順便綁定。
+const loginPage = async (c, extra = {}, status = 200) => {
+  const pending = pendingLine(await readSession(c, c.env.SESSION_SECRET_KEY));
+  return render(c, 'admin/login.html', {
+    denied: Boolean(Number(c.req.query('denied') ?? 0)), error: null, line_pending: pending ? { name: pending.name } : null, ...extra,
+  }, status);
+};
+admin.get('/login', (c) => loginPage(c));
 
 admin.post('/login', async (c) => {
   const form = await c.req.parseBody().catch(() => ({}));
   const username = typeof form.username === 'string' ? form.username : null;
   const password = typeof form.password === 'string' ? form.password : null;
   if (username === null || password === null) fail(422, [{ type: 'missing', loc: ['body', username === null ? 'username' : 'password'], msg: 'Field required' }]);
-  const user = await c.get('db').first('SELECT * FROM admin_users WHERE username = ? LIMIT 1', username);
+  const db = c.get('db');
+  const user = await db.first('SELECT * FROM admin_users WHERE username = ? LIMIT 1', username);
   if (!user || !user.is_active || !(await verifyPassword(password, user.password_hash))) {
-    return render(c, 'admin/login.html', { denied: false, error: '帳號或密碼錯誤' }, 401);
+    return loginPage(c, { error: '帳號或密碼錯誤' }, 401);
   }
+  // 剛剛用 LINE 驗證過、還沒綁定：帳密正確就把那個 LINE 綁到這個帳號
+  const pending = pendingLine(await readSession(c, c.env.SESSION_SECRET_KEY));
+  let msg = '';
+  if (pending) {
+    try { await bindLine(db, user.id, pending); msg = 'line_bound'; } catch (error) { if (!(error instanceof HttpError)) throw error; msg = 'line_taken'; }
+  }
+  await markLogin(db, user.id);
   await writeSession(c, c.env.SESSION_SECRET_KEY, { admin_user_id: user.id });
-  return c.redirect('/admin', 303);
+  return c.redirect(msg ? `/admin/?msg=${msg}` : '/admin', 303);
 });
 
+// LIFF 頁送來 LINE ID Token：已綁定就直接登入；還沒綁定就記下來，回登入頁輸入一次帳密完成綁定
+admin.post('/login/line', async (c) => {
+  const p = parseBody(await readJson(c), { id_token: 'str?' });
+  const line = await verifyLineIdToken(c, p.id_token);
+  const db = c.get('db');
+  const user = await findByLine(db, line.sub);
+  if (user && !user.is_active) fail(403, '這個後台帳號已被停用，請聯絡店長');
+  if (user) {
+    await markLogin(db, user.id);
+    await writeSession(c, c.env.SESSION_SECRET_KEY, { admin_user_id: user.id });
+    return c.json({ status: 'ok', redirect: '/admin/' });
+  }
+  await writeSession(c, c.env.SESSION_SECRET_KEY, pendingLineSession(line));
+  return c.json({ status: 'unbound', redirect: '/admin/login' });
+});
+// 不要綁定：清掉剛剛的 LINE 驗證，回到一般登入
+admin.post('/login/line/cancel', (c) => { clearSession(c); return c.redirect('/admin/login', 303); });
+
 admin.post('/logout', (c) => { clearSession(c); return c.redirect('/admin/login', 303); });
+
+// ---------- 我的帳號（每個人自己的：改密碼、綁定／解除 LINE 登入）----------
+admin.get('/me/page', async (c) => {
+  const user = await currentAdmin(c);
+  return render(c, 'admin/me.html', { current_user: user, active: 'me', min_password_length: MIN_PASSWORD_LENGTH });
+});
+admin.post('/me/password', async (c) => {
+  const user = await currentAdmin(c);
+  const p = parseBody(await readJson(c), { current_password: 'str', new_password: 'str' });
+  if (!(await verifyPassword(p.current_password, user.password_hash))) fail(400, '目前的密碼不正確');
+  await setPassword(c.get('db'), user.id, p.new_password);
+  return c.json({ status: 'ok' });
+});
+// 從「我的帳號」按「綁定 LINE」：LIFF 頁拿到 ID Token 送來這裡
+admin.post('/me/line', async (c) => {
+  const user = await currentAdmin(c);
+  const p = parseBody(await readJson(c), { id_token: 'str?' });
+  const line = await verifyLineIdToken(c, p.id_token);
+  await bindLine(c.get('db'), user.id, line);
+  return c.json({ status: 'ok', redirect: '/admin/me/page?msg=line_bound' });
+});
+admin.post('/me/line/unbind', async (c) => {
+  const user = await currentAdmin(c);
+  await unbindLine(c.get('db'), user.id);
+  return c.json({ status: 'ok' });
+});
 
 // ---------- 總覽 ----------
 export async function dashboard(c) {
@@ -98,13 +159,52 @@ export async function dashboard(c) {
 // ---------- 帳號 ----------
 admin.get('/accounts/page', async (c) => {
   const user = await requireRole(c, 'super_admin');
-  const accounts = await c.get('db').all('SELECT * FROM admin_users ORDER BY created_at DESC, id DESC');
-  return render(c, 'admin/accounts.html', { current_user: user, active: 'accounts', accounts, role_labels: ADMIN_ROLE_LABELS });
+  const db = c.get('db');
+  const [accounts, coaches] = await Promise.all([
+    db.all('SELECT a.*, m.name AS linked_member_name FROM admin_users a LEFT JOIN members m ON m.id = a.linked_member_id ORDER BY a.is_active DESC, a.created_at DESC, a.id DESC'),
+    db.all("SELECT id, name, member_no FROM members WHERE role = 'coach' AND is_active = 1 ORDER BY name, id"),
+  ]);
+  return render(c, 'admin/accounts.html', { current_user: user, active: 'accounts', accounts, coaches, role_labels: ADMIN_ROLE_LABELS, min_password_length: MIN_PASSWORD_LENGTH });
 });
 admin.post('/accounts', async (c) => {
   await requireRole(c, 'super_admin');
   const p = parseBody(await readJson(c), { username: 'str', password: 'str', role: 'str', linked_member_id: 'int?' });
-  return c.json(adminAccountOut(await createAdminAccount(c.get('db'), p)));
+  if (p.password.length < MIN_PASSWORD_LENGTH) fail(400, `密碼至少要 ${MIN_PASSWORD_LENGTH} 個字`);
+  if (p.linked_member_id != null && (await c.get('db').first('SELECT role FROM members WHERE id = ?', p.linked_member_id))?.role !== 'coach') fail(400, '只能對應到教練');
+  return c.json(adminAccountOut(await createAdminAccount(c.get('db'), { ...p, username: p.username.trim() })));
+});
+// 忘記密碼：超級管理者直接設新密碼，再告訴對方
+admin.post('/accounts/:id/password', async (c) => {
+  await requireRole(c, 'super_admin');
+  const p = parseBody(await readJson(c), { password: 'str' });
+  await setPassword(c.get('db'), pathId(c, 'id'), p.password);
+  return c.json({ status: 'success' });
+});
+// 員工離職、換手機：解除他的 LINE 登入（帳號本身不動）
+admin.post('/accounts/:id/line/unbind', async (c) => {
+  await requireRole(c, 'super_admin');
+  await unbindLine(c.get('db'), pathId(c, 'id'));
+  return c.json({ status: 'success' });
+});
+// 教練帳號對應到哪一位教練（InBody 上傳範圍等「自己的學員」功能要用）
+admin.post('/accounts/:id/linked-member', async (c) => {
+  await requireRole(c, 'super_admin');
+  const p = parseBody(await readJson(c), { member_id: 'int?' });
+  const db = c.get('db');
+  if (p.member_id != null && (await db.first('SELECT role FROM members WHERE id = ?', p.member_id))?.role !== 'coach') fail(400, '只能對應到教練');
+  const meta = await db.run(`UPDATE admin_users SET linked_member_id = ?, updated_at = ${NOW_SQL} WHERE id = ?`, p.member_id ?? null, pathId(c, 'id'));
+  if (!meta.changes) fail(404, '找不到這個帳號');
+  return c.json({ status: 'success' });
+});
+admin.post('/accounts/:id/role', async (c) => {
+  const user = await requireRole(c, 'super_admin');
+  const id = pathId(c, 'id');
+  const p = parseBody(await readJson(c), { role: 'str' });
+  if (!(p.role in ADMIN_ROLE_LABELS)) fail(400, '角色不正確');
+  if (id === user.id) fail(400, '不能修改自己的角色');
+  const meta = await c.get('db').run(`UPDATE admin_users SET role = ?, updated_at = ${NOW_SQL} WHERE id = ?`, p.role, id);
+  if (!meta.changes) fail(404, '找不到這個帳號');
+  return c.json({ status: 'success' });
 });
 admin.post('/accounts/:id/deactivate', async (c) => {
   const user = await requireRole(c, 'super_admin');

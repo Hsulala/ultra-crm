@@ -7,6 +7,7 @@ import { pyDumps } from './lib/pyjson.js';
 import { featuresOf } from './lib/features.js';
 import { ADMIN_ROLE_LABELS, SHIFT_LABELS } from './services/people.js';
 import { MOVEMENT_TYPE_LABELS, SHIFT_ORDER } from './services/cash.js';
+import { FLASH_MESSAGES } from './services/staff.js';
 
 nunjucks.installJinjaCompat();
 
@@ -49,6 +50,8 @@ env.addGlobal('SHIFT_LABELS', SHIFT_LABELS);
 env.addGlobal('SHIFT_ORDER', SHIFT_ORDER);
 
 export function render(c, name, context, status = 200) {
-  const html = env.render(name, { features: featuresOf(c.env), ...context });
+  // ?msg=代碼：完成某個動作後跳轉過來，頁面上方顯示一次提示（例如「已綁定 LINE」）
+  const flash = Object.hasOwn(FLASH_MESSAGES, c.req.query('msg') ?? '') ? FLASH_MESSAGES[c.req.query('msg')] : null;
+  const html = env.render(name, { features: featuresOf(c.env), flash, ...context });
   return c.html(html, status);
 }

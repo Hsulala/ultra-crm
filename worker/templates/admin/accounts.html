@@ -4,6 +4,7 @@
 <h1 class="page-title">帳號管理</h1>
 <p class="page-hint">
     只有超級管理者看得到這頁。新增帳號是直接由這裡建立帳密，不是寄邀請連結——請直接把帳密口頭或訊息告知對方。
+    員工第一次在登入頁按「用 LINE 登入」時輸入一次帳密，之後就能用 LINE 直接登入；忘記密碼可以在這裡重設。
 </p>
 
 <div class="panel">
@@ -11,19 +12,26 @@
     <div id="create-msg" class="msg"></div>
     <div class="form-row">
         <div>
-            <label>帳號</label>
-            <input type="text" id="f-username" placeholder="登入用帳號">
+            <label for="f-username">帳號</label>
+            <input type="text" id="f-username" placeholder="登入用帳號" autocapitalize="off">
         </div>
         <div>
-            <label>密碼</label>
-            <input type="text" id="f-password" placeholder="密碼">
+            <label for="f-password">密碼（至少 {{ min_password_length }} 個字）</label>
+            <input type="text" id="f-password" placeholder="密碼" autocapitalize="off">
         </div>
         <div>
-            <label>角色</label>
-            <select id="f-role">
+            <label for="f-role">角色</label>
+            <select id="f-role" onchange="document.getElementById('f-coach-wrap').style.display = this.value === 'coach' ? '' : 'none'">
                 {% for role, label in role_labels.items() %}
                 <option value="{{ role }}">{{ label }}</option>
                 {% endfor %}
+            </select>
+        </div>
+        <div id="f-coach-wrap" style="display:none;">
+            <label for="f-coach">對應的教練</label>
+            <select id="f-coach">
+                <option value="">（之後再設定）</option>
+                {% for m in coaches %}<option value="{{ m.id }}">{{ m.name }}（{{ m.member_no }}）</option>{% endfor %}
             </select>
         </div>
         <div style="display:flex; align-items:flex-end;">
@@ -36,21 +44,38 @@
     <h2>帳號清單（共 {{ accounts|length }} 筆）</h2>
     {% if accounts %}
     <table>
-        <tr><th>帳號</th><th>角色</th><th>狀態</th><th>操作</th></tr>
+        <tr><th>帳號</th><th>角色</th><th>LINE 登入</th><th>最近登入</th><th>狀態</th><th>操作</th></tr>
         {% for a in accounts %}
         <tr id="row-{{ a.id }}">
-            <td>{{ a.username }}</td>
-            <td>{{ role_labels.get(a.role, a.role) }}</td>
+            <td><b>{{ a.username }}</b>{% if a.id == current_user.id %} <span class="pill idle">目前登入</span>{% endif %}</td>
+            <td>
+                {% if a.id != current_user.id %}
+                <select class="role-select" onchange="setRole({{ a.id }}, this)" data-old="{{ a.role }}">
+                    {% for role, label in role_labels.items() %}<option value="{{ role }}"{% if role == a.role %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+                {% else %}{{ role_labels.get(a.role, a.role) }}{% endif %}
+                {% if a.role == 'coach' %}
+                <div class="coach-link">
+                    對應教練：
+                    <select onchange="linkCoach({{ a.id }}, this.value)">
+                        <option value="">未設定</option>
+                        {% for m in coaches %}<option value="{{ m.id }}"{% if m.id == a.linked_member_id %} selected{% endif %}>{{ m.name }}</option>{% endfor %}
+                    </select>
+                </div>
+                {% endif %}
+            </td>
+            <td>{% if a.line_user_id %}<span class="pill ok">已綁定</span> {{ a.line_display_name or "" }}{% else %}<span class="pill idle">未綁定</span>{% endif %}</td>
+            <td>{{ a.last_login_at | tpe("%Y-%m-%d %H:%M") }}</td>
             <td>{% if a.is_active %}<span class="pill ok">啟用中</span>{% else %}<span class="pill off">已停用</span>{% endif %}</td>
             <td>
+                <button onclick="resetPassword({{ a.id }}, this.dataset.name)" data-name="{{ a.username }}" class="btn-sm">重設密碼</button>
+                {% if a.line_user_id %}<button onclick="unbindLine({{ a.id }}, this.dataset.name)" data-name="{{ a.username }}" class="btn-sm">解除 LINE</button>{% endif %}
                 {% if a.id != current_user.id %}
                 {% if a.is_active %}
                 <button onclick="setActive({{ a.id }}, false)" class="btn-sm danger">停用</button>
                 {% else %}
                 <button onclick="setActive({{ a.id }}, true)" class="btn-sm">啟用</button>
                 {% endif %}
-                {% else %}
-                <span class="pill idle">目前登入</span>
                 {% endif %}
             </td>
         </tr>
@@ -61,36 +86,64 @@
     {% endif %}
 </div>
 
+<style>
+    .role-select { width: auto; padding: 3px 8px; font-size: 13.5px; }
+    .coach-link { margin-top: 6px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+    .coach-link select { width: auto; display: inline-block; padding: 2px 6px; font-size: 12.5px; }
+</style>
 <script>
+    const MIN_PASSWORD = {{ min_password_length }};
+    async function post(url, payload) {
+        const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: payload === undefined ? undefined : JSON.stringify(payload) });
+        const body = await res.json().catch(() => ({}));
+        return { ok: res.ok, detail: typeof body.detail === "string" ? body.detail : null };
+    }
+
     async function createAccount() {
         const msg = document.getElementById("create-msg");
         msg.style.display = "none";
         const username = document.getElementById("f-username").value.trim();
         const password = document.getElementById("f-password").value;
-        if (!username || !password) {
-            msg.className = "msg error"; msg.style.display = "block"; msg.textContent = "請填帳號與密碼";
-            return;
-        }
-        const payload = { username, password, role: document.getElementById("f-role").value };
-        const res = await fetch("/admin/accounts", {
-            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-        });
-        if (res.ok) {
-            location.reload();
-        } else {
-            const body = await res.json().catch(() => ({}));
-            msg.className = "msg error"; msg.style.display = "block"; msg.textContent = body.detail || "新增失敗";
-        }
+        const role = document.getElementById("f-role").value;
+        const fail = (text) => { msg.className = "msg error"; msg.style.display = "block"; msg.textContent = text; };
+        if (!username || !password) return fail("請填帳號與密碼");
+        if (password.length < MIN_PASSWORD) return fail(`密碼至少要 ${MIN_PASSWORD} 個字`);
+        const coach = document.getElementById("f-coach").value;
+        const r = await post("/admin/accounts", { username, password, role, linked_member_id: role === "coach" && coach ? Number(coach) : null });
+        if (r.ok) location.reload(); else fail(r.detail || "新增失敗");
     }
 
     async function setActive(accountId, active) {
         const action = active ? "啟用" : "停用";
-        if (!confirm(`確定要${action}這個帳號嗎？`)) return;
-        const res = await fetch(`/admin/accounts/${accountId}/${active ? "activate" : "deactivate"}`, { method: "POST" });
-        if (res.ok) { location.reload(); } else {
-            const body = await res.json().catch(() => ({}));
-            alert(body.detail || `${action}失敗`);
-        }
+        if (!confirm(`確定要${action}這個帳號嗎？${active ? "" : "\n停用後帳密和 LINE 都不能登入。"}`)) return;
+        const r = await post(`/admin/accounts/${accountId}/${active ? "activate" : "deactivate"}`);
+        if (r.ok) location.reload(); else alert(r.detail || `${action}失敗`);
+    }
+
+    async function resetPassword(id, username) {
+        const password = prompt(`幫「${username}」設定新密碼（至少 ${MIN_PASSWORD} 個字）：`);
+        if (password === null) return;
+        if (password.length < MIN_PASSWORD) { alert(`密碼至少要 ${MIN_PASSWORD} 個字`); return; }
+        const r = await post(`/admin/accounts/${id}/password`, { password });
+        alert(r.ok ? `已重設「${username}」的密碼，請把新密碼告訴對方。` : (r.detail || "重設失敗"));
+    }
+
+    async function unbindLine(id, username) {
+        if (!confirm(`解除「${username}」的 LINE 登入？\n（例如離職或換了 LINE 帳號；對方之後可以重新綁定）`)) return;
+        const r = await post(`/admin/accounts/${id}/line/unbind`);
+        if (r.ok) location.reload(); else alert(r.detail || "解除失敗");
+    }
+
+    async function linkCoach(id, memberId) {
+        const r = await post(`/admin/accounts/${id}/linked-member`, { member_id: memberId ? Number(memberId) : null });
+        if (!r.ok) { alert(r.detail || "設定失敗"); location.reload(); }
+    }
+
+    async function setRole(id, select) {
+        const label = select.options[select.selectedIndex].text;
+        if (!confirm(`把這個帳號的角色改成「${label}」？`)) { select.value = select.dataset.old; return; }
+        const r = await post(`/admin/accounts/${id}/role`, { role: select.value });
+        if (r.ok) location.reload(); else { alert(r.detail || "修改失敗"); select.value = select.dataset.old; }
     }
 </script>
 {% endblock %}

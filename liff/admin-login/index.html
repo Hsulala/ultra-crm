@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<title>用 LINE 登入後台 - Ultra Fitness</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+    :root { --accent: #ec7b2d; --ink: #111; --muted: #5d5c58; }
+    * { box-sizing: border-box; }
+    html { background: #e5e4e1 url("../marble.png") repeat; background-size: 900px 900px; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px; color: var(--ink); font: 15px/1.6 "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+    .card { width: min(390px, 100%); background: #fff; border: 3px solid var(--ink); border-radius: 22px; box-shadow: 8px 8px 0 var(--ink); padding: 28px 26px 26px; }
+    h1 { margin: 0; font-size: 21px; font-weight: 900; }
+    h1 i { color: var(--accent); font-style: normal; }
+    #status { margin: 14px 0 0; color: var(--muted); }
+    .spinner { width: 26px; height: 26px; margin: 18px auto 0; border: 3px solid #e5e4e1; border-top-color: #06c755; border-radius: 50%; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .error { margin: 16px 0 0; padding: 10px 14px; font-weight: 600; color: #a1382a; background: #f5dad4; border: 2px solid var(--ink); border-radius: 12px; font-size: 14px; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+    .actions a, .actions button { flex: 1; text-align: center; padding: 8px 14px; border: 2.5px solid var(--ink); border-radius: 999px; box-shadow: 3px 3px 0 var(--ink); background: #fff; color: var(--ink); font: inherit; font-weight: 800; text-decoration: none; cursor: pointer; white-space: nowrap; }
+    .actions .primary { background: var(--accent); color: #fff; }
+    [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<!-- 後台的「用 LINE 登入」：用會員那套 LIFF 拿 LINE ID Token，送到後台驗證。
+     ?mode=bind：從「我的帳號」按「綁定我的 LINE」過來（已經登入後台，把這個 LINE 綁上去） -->
+<div class="card">
+    <h1 id="title">用 LINE 登入後台<i>.</i></h1>
+    <p id="status">正在用 LINE 確認身分…</p>
+    <div class="spinner" id="spinner"></div>
+    <div class="error" id="error" hidden></div>
+    <div class="actions" id="actions" hidden>
+        <button type="button" onclick="retry()">再試一次</button>
+        <a class="primary" href="/admin/login">用帳號密碼登入</a>
+    </div>
+</div>
+
+<script src="../shared.js"></script>
+<script>
+    const params = new URLSearchParams(location.search);
+    const BIND = params.get("mode") === "bind";
+    const RETRY_KEY = "ufAdminLineRetry";
+    // 登入 LINE 後回到這一頁（不帶上一次登入留下的 code／state 參數）
+    const BACK_URL = location.origin + location.pathname + (BIND ? "?mode=bind" : "");
+    if (BIND) {
+        document.getElementById("title").innerHTML = "綁定 LINE 登入<i>.</i>";
+        document.title = "綁定 LINE 登入 - Ultra Fitness";
+    }
+
+    function showError(text, { loginLink = true } = {}) {
+        document.getElementById("spinner").hidden = true;
+        document.getElementById("status").hidden = true;
+        const box = document.getElementById("error");
+        box.textContent = text;
+        box.hidden = false;
+        const actions = document.getElementById("actions");
+        actions.hidden = false;
+        actions.querySelector("a").textContent = BIND ? "回到我的帳號" : "用帳號密碼登入";
+        actions.querySelector("a").href = BIND ? "/admin/me/page" : "/admin/login";
+        if (!loginLink) actions.querySelector("a").hidden = true;
+    }
+    function retry() { sessionStorage.removeItem(RETRY_KEY); if (!LIFF_ID) { location.reload(); return; } location.replace(BACK_URL); }
+
+    async function main() {
+        const headers = { "Content-Type": "application/json" };
+        let idToken = null;
+        if (LIFF_ID) {
+            await liff.init({ liffId: LIFF_ID });
+            if (!liff.isLoggedIn()) {
+                // 一般瀏覽器：先到 LINE 登入，登入完會回到這一頁（網址必須在 LIFF 的 Endpoint 底下）
+                liff.login({ redirectUri: BACK_URL });
+                return;
+            }
+            idToken = liff.getIDToken();
+            if (!idToken) return showError("LINE 沒有提供身分資料，請聯絡管理者確認 LIFF 有開啟 openid 權限。");
+        } else {
+            // 本機測試（localhost）：網址加 ?dev=測試用的 LINE 使用者 ID
+            const dev = params.get("dev");
+            if (!dev) return showError("本機測試請在網址加上 ?dev=LINE 使用者 ID");
+            headers["X-Dev-Line-User-Id"] = dev;
+        }
+        const res = await fetch(BIND ? "/admin/me/line" : "/admin/login/line", {
+            method: "POST", headers, body: JSON.stringify({ id_token: idToken }), credentials: "same-origin", redirect: "manual",
+        });
+        if (res.type === "opaqueredirect" || res.status === 303) {
+            return showError("後台登入已經過期，請先用帳號密碼登入，再到「我的帳號」綁定 LINE。", { loginLink: true });
+        }
+        const body = await res.json().catch(() => ({}));
+        if (res.ok && body.redirect) {
+            sessionStorage.removeItem(RETRY_KEY);
+            location.replace(body.redirect);
+            return;
+        }
+        // LINE 的身分資料一小時就過期：重新到 LINE 登入一次再試（只自動重試一次，避免一直跳轉）
+        if (res.status === 401 && LIFF_ID && !sessionStorage.getItem(RETRY_KEY)) {
+            sessionStorage.setItem(RETRY_KEY, "1");
+            if (liff.isInClient()) { location.reload(); return; }
+            liff.logout();
+            liff.login({ redirectUri: BACK_URL });
+            return;
+        }
+        sessionStorage.removeItem(RETRY_KEY);
+        showError(typeof body.detail === "string" ? body.detail : `登入失敗（${res.status}），請稍後再試。`);
+    }
+
+    main().catch((err) => showError(`無法連線到 LINE：${err.message || err}`));
+</script>
+</body>
+</html>

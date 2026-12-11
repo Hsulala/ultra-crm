@@ -35,6 +35,8 @@ export const richMenuConfig = {
     { key: 'liff_checkin', label: '今天的學生（教練簽到）', uri: uri('checkin') },
     { key: 'liff_schedule', label: '排班（教練）', uri: uri('schedule') },
     { key: 'liff_students', label: '我的學員綁定（教練）', uri: uri('students') },
+    // 員工在 LINE 裡一鍵進後台（後台帳號要先綁定 LINE；沒綁定的會被帶到登入頁輸入一次帳密）
+    { key: 'liff_admin_login', label: '員工後台（用 LINE 登入）', uri: uri('admin-login') },
   ],
 
   // 第一次開啟編輯頁時的預設內容（由左到右、由上到下）。對應 richmenu-images/ 裡的五張圖。
