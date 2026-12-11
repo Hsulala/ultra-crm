@@ -1,0 +1,35 @@
+# 自動測試：開 PR 到 richmenu-manager、或合併進去時跑 worker 的測試（npm test）。
+# 上線由 Cloudflare 的 Git 連線（Workers Builds）負責：合併到 richmenu-manager 就自動部署，
+# 資料庫變更在上線後由 Worker 自己套用（src/lib/migrate.js），不需要 Cloudflare 權杖。
+name: 測試
+
+on:
+  push:
+    branches: [richmenu-manager]
+  pull_request:
+    branches: [richmenu-manager]
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 測試
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+      - run: npm test

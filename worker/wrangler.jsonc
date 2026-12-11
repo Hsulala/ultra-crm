@@ -4,7 +4,7 @@
   "main": "src/index.js",
   "compatibility_date": "2026-10-21",
   "compatibility_flags": ["nodejs_compat"],
-  // 部署前先預先編譯模板、複製靜態檔（npm run build）
+  // 部署前先預先編譯模板、打包資料庫變更（上線後自動套用，見 src/lib/migrate.js）、複製靜態檔（npm run build）
   "build": { "command": "npm run build" },
   // /static（後台背景圖）與 /liff（LINE 頁面）由 Cloudflare 直接提供
   "assets": { "directory": "./public", "binding": "ASSETS", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },
