@@ -26,7 +26,10 @@ function renderResult(r) {
     const cls = !ms.active ? "bad" : r.duplicate ? "dup" : "ok";
     const status = !ms.active ? (t ? "沒有可用的票券" : ms.until ? "會籍已到期" : "尚無會籍") : r.duplicate ? "剛剛已經記錄過了" : "進館成功";
     const ticketLine = !t ? "" : `<div class="line">場租票券　${t.charged ? "<b>已扣 1 張</b>，" : t.used_today ? "今天已扣過票，" : ""}剩餘 <b>${t.remaining}</b> 張</div>`;
-    const left = ms.active && ms.days_left !== null && ms.days_left <= 14 ? `<div class="line">【提醒】會籍還有 <b>${ms.days_left}</b> 天到期，提醒會員續約</div>` : "";
+    const left = ms.active && !r.leave && ms.days_left !== null && ms.days_left <= 14 ? `<div class="line">【提醒】會籍還有 <b>${ms.days_left}</b> 天到期，提醒會員續約</div>` : "";
+    // 請假中卻來了：提醒櫃台，可以一鍵幫他今天銷假（會籍到期日會依實際請假天數重算）
+    const leave = !r.leave ? "" : `<div class="line leave-line">【提醒】這位會員請假中（${fmtDate(r.leave.start_date)}～${fmtDate(r.leave.end_date)}）
+        <button type="button" class="btn-sm" onclick="endLeaveToday(${Number(m.id)}, ${Number(r.leave.id)}, this)">今天銷假</button></div>`;
     document.getElementById("scan-result").innerHTML = `
     <div class="res ${cls}">
         <div class="who">${esc(m.name)}<small>${esc(m.member_no)}${m.card_no ? "　卡號 " + esc(m.card_no) : ""}</small></div>
@@ -34,10 +37,23 @@ function renderResult(r) {
         ${ticketLine}
         ${ms.until ? `<div class="line">會籍到期日　<b>${esc(ms.until)}</b></div>` : ""}
         ${left}
+        ${leave}
         <div class="line">上次來訪　<b>${r.last_visit ? fmtDate(r.last_visit) : "沒有先前紀錄"}</b></div>
         <div class="line">本月第 <b>${r.month_visits}</b> 天來　累計 ${r.total_visits} 天</div>
     </div>`;
     beep(ms.active && !r.duplicate);
+}
+
+async function endLeaveToday(memberId, leaveId, btn) {
+    if (!confirm("確定幫這位會員今天銷假？會籍到期日會依實際請假天數重新計算。")) return;
+    btn.disabled = true;
+    try {
+        const r = await post(`/admin/members/${memberId}/leaves/${leaveId}/end`, {});
+        btn.closest(".leave-line").innerHTML = `已銷假，會籍到期日改為 <b>${esc(r.membership_active_until)}</b>`;
+    } catch (e) {
+        btn.disabled = false;
+        alert(e.message);
+    }
 }
 
 function renderError(text) {

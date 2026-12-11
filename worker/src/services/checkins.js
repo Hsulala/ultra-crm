@@ -5,6 +5,7 @@ import { signToken, verifyToken } from '../lib/token.js';
 import { addDays, isoUtc, monthBounds, nowMs, nowUtc, taipeiParts, taipeiToday } from '../lib/time.js';
 import { memberKind } from './people.js';
 import { chargeVenueTicket, venueTicketSummary } from './signin.js';
+import { currentLeave } from './leaves.js';
 
 export const QR_PREFIX = 'UFC';
 export const QR_TTL_SECONDS = 90; // 會員卡每 30 秒換一張新的；給掃碼多一點時間（手機時鐘、網路延遲）
@@ -77,7 +78,11 @@ export async function recordCheckin(db, { memberId, method, adminId }) {
     },
     last_visit: before.last_visit, month_visits: after.month_visits, total_visits: after.total_visits,
     ticket: null,
+    leave: null,
   };
+  // 請假中的會員來了：櫃台畫面提醒，可以直接幫他銷假（會籍迄日依實際天數重算）
+  const leave = venue ? null : await currentLeave(db, memberId, today);
+  if (leave) out.leave = { id: leave.id, start_date: leave.start_date, end_date: leave.end_date };
   if (venue) {
     const t = await venueTicketSummary(db, memberId, today);
     // ok：今天有票可用（今天已扣過，或還有剩餘的票）
@@ -92,14 +97,15 @@ export const todayCheckins = (db, today = taipeiToday()) => db.all(
   `SELECT c.id, c.checked_in_at, c.method, c.membership_ok, c.contract_id, m.id AS member_id, m.name, m.member_no
    FROM checkins c JOIN members m ON m.id = c.member_id WHERE c.visit_date = ? ORDER BY c.id DESC`, today);
 
-/** 久未到訪：會籍還有效、但 N 天以上沒來（或還沒有任何紀錄）的會員 */
+/** 久未到訪：會籍還有效、但 N 天以上沒來（或還沒有任何紀錄）的會員；請假中的不算 */
 export async function lapsedMembers(db, days, today = taipeiToday()) {
   const rows = await db.all(
     `SELECT m.id, m.name, m.member_no, m.membership_active_until,
             (SELECT max(visit_date) FROM checkins c WHERE c.member_id = m.id) AS last_visit
      FROM members m
      WHERE m.is_active = 1 AND m.membership_active_until >= ? AND (m.membership_start_date IS NULL OR m.membership_start_date <= ?)
-     ORDER BY m.name`, today, today);
+       AND NOT EXISTS (SELECT 1 FROM membership_leaves l WHERE l.member_id = m.id AND l.start_date <= ? AND l.end_date >= ?)
+     ORDER BY m.name`, today, today, today, today);
   const cutoff = addDays(today, -days);
   const out = rows
     .filter((m) => m.last_visit === null || m.last_visit <= cutoff)

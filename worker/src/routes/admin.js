@@ -18,6 +18,8 @@ import { CATEGORY_LABELS, CONTRACT_LABEL_SQL, PAYMENT_KIND_LABELS, applyMembersh
 import * as cash from '../services/cash.js';
 import { runImport } from '../services/legacy.js';
 import { dismissProfile, linkAllSuggested, linkProfileToMember, pendingWithSuggestions } from '../services/profiles.js';
+import { LEAVE_REASONS, createLeave, currentLeaves, deleteLeave, endLeave } from '../services/leaves.js';
+import { KIND_LABELS, memberProfile, renewalWatch } from '../services/memberProfile.js';
 import { MEMBER_KIND_SQL, releaseMenu } from '../services/people.js';
 
 const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%f000Z','now')";
@@ -165,24 +167,77 @@ export async function nextMemberNo(db) {
   const max = Number(await db.value("SELECT coalesce(max(CAST(substr(member_no, 3) AS INTEGER)), 0) FROM members WHERE member_no GLOB 'UF[0-9]*'"));
   return `UF${String(max + 1).padStart(4, '0')}`;
 }
-const memberOut = (m) => ({ id: m.id, member_no: m.member_no, name: m.name, role: m.role, membership_start_date: m.membership_start_date, membership_active_until: m.membership_active_until, membership_card_no: m.membership_card_no ?? null });
+const memberOut = (m) => ({ id: m.id, member_no: m.member_no, name: m.name, role: m.role, phone: m.phone ?? null, note: m.note ?? null, membership_start_date: m.membership_start_date, membership_active_until: m.membership_active_until, membership_card_no: m.membership_card_no ?? null });
+// 電話只留數字比對（0912-345-678、0912 345 678 都找得到）
+const phoneDigits = (s) => String(s ?? '').replace(/\D/g, '');
+const PHONE_SQL = "replace(replace(replace(replace(coalesce(m.phone, ''), '-', ''), ' ', ''), '(', ''), ')', '')";
 
 admin.get('/members/page', async (c) => {
   const user = await requireRole(c, 'manager', 'front_desk');
   const db = c.get('db');
-  const q = c.req.query('q') ?? null;
-  const kind = ['student', 'membership', 'venue_student', 'coach'].includes(c.req.query('kind')) ? c.req.query('kind') : '';
+  const today = taipeiToday();
+  const q = (c.req.query('q') ?? '').trim() || null;
+  const kind = ['student', 'membership', 'venue_student', 'coach', 'on_leave'].includes(c.req.query('kind')) ? c.req.query('kind') : '';
   let page = queryParam(c, 'page', 'int', 1);
   const conds = []; const args = [];
-  if (q) { conds.push('(m.name LIKE ? OR m.member_no LIKE ?)'); args.push(`%${q}%`, `%${q}%`); }
-  if (kind) { conds.push(`(${MEMBER_KIND_SQL}) = ?`); args.push(kind); }
+  if (q) {
+    const digits = phoneDigits(q);
+    conds.push(`(m.name LIKE ? OR m.member_no LIKE ?${digits.length >= 3 ? ` OR ${PHONE_SQL} LIKE ?` : ''})`);
+    args.push(`%${q}%`, `%${q}%`, ...(digits.length >= 3 ? [`%${digits}%`] : []));
+  }
+  if (kind === 'on_leave') { conds.push('EXISTS (SELECT 1 FROM membership_leaves l WHERE l.member_id = m.id AND l.start_date <= ? AND l.end_date >= ?)'); args.push(today, today); }
+  else if (kind) { conds.push(`(${MEMBER_KIND_SQL}) = ?`); args.push(kind); }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = Number(await db.value(`SELECT count(*) FROM members m ${where}`, ...args));
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   page = Math.min(Math.max(page, 1), pages);
   const members = await db.all(`SELECT m.*, (${MEMBER_KIND_SQL}) AS kind FROM members m ${where} ORDER BY m.created_at DESC, m.id DESC LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`, ...args);
-  const { pending, linkable } = await pendingWithSuggestions(db);
-  return render(c, 'admin/members.html', { current_user: user, active: 'members', pending, linkable, members, q: q ?? '', kind, page, pages, total });
+  const onLeave = await currentLeaves(db, members.map((m) => m.id), today);
+  for (const m of members) m.leave = onLeave.get(m.id) ?? null;
+  // 續約追蹤只在沒有搜尋／篩選時顯示（找人時名單直接在上面，不被擋住）
+  const [{ pending, linkable }, watch] = await Promise.all([pendingWithSuggestions(db), q || kind ? null : renewalWatch(db, today)]);
+  return render(c, 'admin/members.html', { current_user: user, active: 'members', pending, linkable, members, q: q ?? '', kind, page, pages, total, watch, today });
+});
+
+// 會員詳細頁：會籍、請假、合約剩餘堂數、接下來的課、到訪、InBody、付款，一頁看完
+admin.get('/members/:id/page', async (c) => {
+  const user = await requireRole(c, 'manager', 'front_desk');
+  const profile = await memberProfile(c.get('db'), pathId(c, 'id'));
+  if (!profile) fail(404, '找不到會員');
+  return render(c, 'admin/member_detail.html', { current_user: user, active: 'members', ...profile, today: taipeiToday(), leave_reasons: LEAVE_REASONS, kind_labels: KIND_LABELS, category_labels: CATEGORY_LABELS });
+});
+// 修改基本資料：姓名、電話、備註、會員編號
+admin.post('/members/:id/profile', async (c) => {
+  await requireRole(c, 'manager', 'front_desk');
+  const db = c.get('db');
+  const id = pathId(c, 'id');
+  const p = parseBody(await readJson(c), { name: 'str', member_no: 'str?', phone: 'str?', note: 'str?' });
+  const name = p.name.trim();
+  if (!name) fail(400, '姓名不可空白');
+  const old = await db.first('SELECT * FROM members WHERE id = ?', id);
+  if (!old) fail(404, '找不到會員');
+  const memberNo = (p.member_no ?? '').trim() || old.member_no;
+  if (memberNo !== old.member_no && await db.first('SELECT id FROM members WHERE member_no = ? AND id <> ?', memberNo, id)) fail(400, '會員編號已被其他會員使用');
+  const m = await db.first(`UPDATE members SET name = ?, member_no = ?, phone = ?, note = ?, updated_at = ${NOW_SQL} WHERE id = ? RETURNING *`,
+    name, memberNo, (p.phone ?? '').trim() || null, (p.note ?? '').trim() || null, id);
+  return c.json(memberOut(m));
+});
+
+// ---------- 會籍請假 ----------
+admin.post('/members/:id/leaves', async (c) => {
+  const user = await requireRole(c, 'manager', 'front_desk');
+  const p = parseBody(await readJson(c), { start_date: 'date', end_date: 'date', reason: 'str', note: 'str?' });
+  return c.json(await createLeave(c.get('db'), { memberId: pathId(c, 'id'), startDate: p.start_date, endDate: p.end_date, reason: p.reason, note: p.note?.trim() || null, adminId: user.id }));
+});
+// 銷假（提前回來）：return_date＝回來的第一天，預設今天。教練常幫忙顧櫃台，進館掃碼時也能按
+admin.post('/members/:id/leaves/:leaveId/end', async (c) => {
+  await requireRole(c, 'manager', 'front_desk', 'coach');
+  const p = parseBody((await readJson(c)) ?? {}, { return_date: 'date?' });
+  return c.json(await endLeave(c.get('db'), { memberId: pathId(c, 'id'), leaveId: pathId(c, 'leaveId'), returnDate: p.return_date ?? taipeiToday() }));
+});
+admin.post('/members/:id/leaves/:leaveId/delete', async (c) => {
+  await requireRole(c, 'manager', 'front_desk');
+  return c.json(await deleteLeave(c.get('db'), { memberId: pathId(c, 'id'), leaveId: pathId(c, 'leaveId') }));
 });
 // 營收「客人姓名」建議清單（學員、會員；不含教練）
 admin.get('/members/names', async (c) => {
@@ -192,12 +247,12 @@ admin.get('/members/names', async (c) => {
 admin.post('/members', async (c) => {
   await requireRole(c, 'manager', 'front_desk');
   const db = c.get('db');
-  const p = parseBody(await readJson(c), { member_no: 'str?', name: 'str', role: 'str', membership_start_date: 'date?', membership_active_until: 'date?' });
+  const p = parseBody(await readJson(c), { member_no: 'str?', name: 'str', role: 'str', membership_start_date: 'date?', membership_active_until: 'date?', phone: 'str?', note: 'str?' });
   if (!['student', 'coach'].includes(p.role)) fail(400, 'role 必須是 student 或 coach');
   if (!p.member_no || !String(p.member_no).trim()) p.member_no = await nextMemberNo(db);
   if (await db.first('SELECT id FROM members WHERE member_no = ?', p.member_no)) fail(400, '會員編號已存在');
-  const m = await db.first('INSERT INTO members (member_no, name, role, membership_start_date, membership_active_until) VALUES (?, ?, ?, ?, ?) RETURNING *',
-    p.member_no, p.name, p.role, p.membership_start_date, p.membership_active_until);
+  const m = await db.first('INSERT INTO members (member_no, name, role, membership_start_date, membership_active_until, phone, note) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *',
+    p.member_no, p.name, p.role, p.membership_start_date, p.membership_active_until, (p.phone ?? '').trim() || null, (p.note ?? '').trim() || null);
   return c.json(memberOut(m));
 });
 admin.post('/members/:id/membership', async (c) => {

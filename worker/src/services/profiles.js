@@ -80,7 +80,8 @@ export async function linkProfileToMember(db, env, { profileId, memberId, by = {
   if (by.coachId != null && !await isCoachStudent(db, by.coachId, member.id)) throw new ProfileError('只能幫自己的學員綁定', 403);
   try {
     await db.batch([
-      db.prep(`UPDATE members SET line_user_id = ?, updated_at = ${NOW_SQL} WHERE id = ? AND line_user_id IS NULL`, [profile.line_user_id, member.id]),
+      // 會員資料還沒有電話的話，順便帶入他登記時填的手機
+      db.prep(`UPDATE members SET line_user_id = ?, phone = coalesce(phone, ?), updated_at = ${NOW_SQL} WHERE id = ? AND line_user_id IS NULL`, [profile.line_user_id, profile.phone ?? null, member.id]),
       db.prep(`UPDATE line_profiles SET member_id = ?, linked_at = ${NOW_SQL}, linked_by_admin_id = ?, linked_by_coach_id = ?, updated_at = ${NOW_SQL} WHERE id = ?`, [member.id, by.adminId ?? null, by.coachId ?? null, profile.id]),
     ]);
   } catch (error) {
