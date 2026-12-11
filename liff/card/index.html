@@ -21,6 +21,7 @@
     .status-pill { display: inline-block; margin-top: 14px; padding: 3px 16px; border-radius: 999px; border: 2px solid #fff; font-weight: 900; font-size: 15px; }
     .status-pill.ok { background: var(--accent); }
     .status-pill.no { background: var(--danger); }
+    .status-pill.leave { background: #34508f; }
     .period { margin-top: 12px; font-size: 14px; }
     .period b { font-size: 16px; }
     .live { margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.18); text-align: center; }
@@ -96,6 +97,8 @@
             // 場租學員沒有會籍：卡上顯示票券剩餘張數，QR 一律出示（有沒有票由櫃檯掃的時候判斷）
             const status = card.venue
                 ? `<span class="status-pill ${card.active ? "ok" : "no"}">${card.active ? `票券剩餘 ${card.ticket_remaining} 張` : "沒有可用的票券"}</span>`
+                : card.active && card.leave
+                ? `<span class="status-pill leave">請假中・至 ${fmtDate(card.leave.end_date)}</span>`
                 : card.active
                 ? `<span class="status-pill ok">會籍有效</span>`
                 : `<span class="status-pill no">${noMembership ? "尚無會籍" : "會籍已到期"}</span>`;
@@ -106,7 +109,7 @@
                 <div class="member-name">${card.name}</div>
                 <div class="member-sub">${card.card_no ? `卡號 ${card.card_no}　` : ""}會員編號 ${card.member_no}</div>
                 ${status}
-                ${card.until ? `<div class="period">會籍期間　<b>${card.start || "?"} ～ ${card.until}</b>${card.active && left <= 14 ? `<br>【提醒】還有 ${left} 天到期，請洽櫃台續約` : ""}</div>` : ""}
+                ${card.until ? `<div class="period">會籍期間　<b>${card.start || "?"} ～ ${card.until}</b>${card.leave ? `<br>請假 ${card.leave.days} 天，到期日已經往後順延；提前回來請告訴櫃台` : card.active && left <= 14 ? `<br>【提醒】還有 ${left} 天到期，請洽櫃台續約` : ""}</div>` : ""}
                 ${showQr ? `<div class="visit">上次來訪　<b>${card.last_visit ? fmtDate(card.last_visit) : "還沒有紀錄"}</b>　本月來 <b>${card.month_visits}</b> 天${card.checked_in_today ? "　✓ 今天已進館" : ""}</div>
                 <div class="qr-wrap"><div class="qr-box" id="qr-box"><span class="qr-wait">QR 載入中...</span></div><div class="qr-note">入場時請讓櫃台掃描　QR 每 30 秒自動更新</div></div>` : ""}
                 <div class="live"><div class="clock" id="clock"></div><div class="clock-date" id="clock-date"></div></div>

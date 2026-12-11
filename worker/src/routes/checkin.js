@@ -35,15 +35,19 @@ checkinRoutes.post('/manual', async (c) => {
   return c.json(await recordCheckin(c.get('db'), { memberId: p.member_id, method: 'manual', adminId: user.id }));
 });
 
-// 手動點名用的搜尋：姓名、會員編號、卡號
+// 手動點名用的搜尋：姓名、會員編號、卡號、電話（打 3 碼以上數字，0912-345-678 這種寫法也找得到）
+const PHONE_SQL = "replace(replace(replace(replace(coalesce(phone, ''), '-', ''), ' ', ''), '(', ''), ')', '')";
 checkinRoutes.get('/search', async (c) => {
   await requireRole(c, ...ROLES);
   const q = (c.req.query('q') ?? '').trim();
   if (!q) return c.json([]);
   const like = `%${q}%`;
+  const digits = q.replace(/\D/g, '');
+  const byPhone = digits.length >= 3;
   const rows = await c.get('db').all(
     `SELECT id, name, member_no, membership_card_no, membership_active_until FROM members
-     WHERE is_active = 1 AND (role IS NULL OR role = 'student') AND (name LIKE ? OR member_no LIKE ? OR membership_card_no LIKE ?) ORDER BY name LIMIT 12`, like, like, like);
+     WHERE is_active = 1 AND (role IS NULL OR role = 'student') AND (name LIKE ? OR member_no LIKE ? OR membership_card_no LIKE ?${byPhone ? ` OR ${PHONE_SQL} LIKE ?` : ''}) ORDER BY name LIMIT 12`,
+    like, like, like, ...(byPhone ? [`%${digits}%`] : []));
   return c.json(rows);
 });
 

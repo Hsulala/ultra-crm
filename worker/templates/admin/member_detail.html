@@ -1,0 +1,334 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ member.name }} - 會員 - Ultra Fitness 後台{% endblock %}
+{% block content %}
+<p class="crumb"><a href="/admin/members/page">‹ 會員名單</a></p>
+<h1 class="page-title">{{ member.name }}</h1>
+<div class="md-tags">
+    <span class="badge badge-{{ member.kind }}">{{ member.kind_label or "未設定" }}</span>
+    <span class="pill idle">會員編號 {{ member.member_no }}</span>
+    {% if member.line_user_id %}<span class="pill ok">LINE 已綁定{% if line_profile and line_profile.display_name %}（{{ line_profile.display_name }}）{% endif %}</span>{% else %}<span class="pill idle">LINE 未綁定</span>{% endif %}
+    {% if not member.is_active %}<span class="pill off">已停用</span>{% endif %}
+    {% if membership and membership.on_leave %}<span class="pill leave-pill">請假中・至 {{ membership.on_leave.end_date }}</span>{% endif %}
+</div>
+
+<div class="md-grid">
+<div class="md-col">
+    <div class="panel">
+        <div class="panel-head">
+            <h2>基本資料</h2>
+            <button class="btn-sm" onclick="toggleEdit()">修改</button>
+        </div>
+        <dl class="md-dl" id="profile-view">
+            <dt>電話</dt><dd>{% if member.phone %}<a href="tel:{{ member.phone }}">{{ member.phone }}</a>{% else %}<span class="muted">沒有資料</span>{% endif %}{% if line_profile and line_profile.phone and line_profile.phone != member.phone %}<span class="muted">（LINE 登記：{{ line_profile.phone }}）</span>{% endif %}</dd>
+            <dt>備註</dt><dd>{% if member.note %}{{ member.note }}{% else %}<span class="muted">沒有</span>{% endif %}</dd>
+        </dl>
+        <div id="profile-edit" style="display:none;">
+            <div id="profile-msg" class="msg"></div>
+            <div class="form-row">
+                <div><label for="e-name">姓名</label><input type="text" id="e-name" value="{{ member.name }}"></div>
+                <div><label for="e-no">會員編號</label><input type="text" id="e-no" value="{{ member.member_no }}"></div>
+            </div>
+            <div class="form-row">
+                <div><label for="e-phone">電話</label><input type="tel" id="e-phone" inputmode="tel" value="{{ member.phone or '' }}"></div>
+            </div>
+            <label for="e-note">備註（例如：舊傷、偏好時段、家人也是會員）</label>
+            <textarea id="e-note" rows="3">{{ member.note or "" }}</textarea>
+            <div class="btn-row"><button class="primary" onclick="saveProfile()">儲存</button><button class="btn-ghost" onclick="toggleEdit()">取消</button></div>
+        </div>
+        <div class="btn-row" style="margin-top:14px;">
+            <button class="btn-sm" onclick="issueBindingCode()">產生綁定碼</button>
+            {% if member.line_user_id %}<button class="btn-sm danger" onclick="unbindLine()">解除 LINE 綁定</button>{% endif %}
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>會籍</h2>
+        {% if membership %}
+        <div class="ms-box {% if membership.on_leave %}leave{% elif membership.active %}ok{% else %}off{% endif %}">
+            <div class="ms-status">
+                {% if membership.on_leave %}請假中{% elif membership.active %}有效{% elif membership.days_left < 0 %}已到期{% else %}還沒開始{% endif %}
+            </div>
+            <div class="ms-dates">{{ membership.start or "?" }} ～ <b>{{ membership.until }}</b></div>
+            <div class="ms-left">
+                {% if membership.days_left >= 0 %}還有 {{ membership.days_left }} 天{% else %}已過期 {{ -membership.days_left }} 天{% endif %}
+                {% if membership.leave_days_total %}・含請假順延 {{ membership.leave_days_total }} 天{% endif %}
+            </div>
+        </div>
+
+        <div class="lv-head">
+            <h3 class="md-h3">請假</h3>
+            <button class="btn-sm" id="leave-toggle" onclick="toggleLeaveForm()">＋ 登記請假</button>
+        </div>
+        <div id="leave-form" class="lv-form" style="display:none;">
+            <p class="hint" style="margin:0 0 10px;">出國、受傷等暫停會籍：到期日會自動往後延「請假天數」（含頭尾兩天）。提前回來按「銷假」，會依實際天數重算。</p>
+            <div id="leave-msg" class="msg"></div>
+            <div class="form-row">
+                <div><label for="l-start">開始日</label><input type="date" id="l-start" value="{{ today }}" oninput="previewLeave()"></div>
+                <div><label for="l-end">結束日（最後一天）</label><input type="date" id="l-end" oninput="previewLeave()"></div>
+            </div>
+            <div class="form-row">
+                <div><label for="l-reason">原因</label><select id="l-reason">{% for key, label in leave_reasons.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></div>
+                <div><label for="l-note">備註（選填）</label><input type="text" id="l-note" placeholder="例如：外派日本、膝蓋手術"></div>
+            </div>
+            <p class="leave-preview" id="leave-preview"></p>
+            <button class="primary" onclick="createLeave()">確定登記</button>
+        </div>
+        {% if leaves %}
+        <div class="lv-list">
+            {% for l in leaves %}
+            <div class="lv-card {{ l.state }}">
+                <div class="lv-top">
+                    <b>{{ l.start_date }} ～ {{ l.end_date }}</b>
+                    {% if l.state == 'on_leave' %}<span class="pill leave-pill">請假中</span>{% elif l.state == 'upcoming' %}<span class="pill idle">還沒開始</span>{% else %}<span class="pill idle">{% if l.ended_early %}提前銷假{% else %}已結束{% endif %}</span>{% endif %}
+                </div>
+                <div class="muted">{{ l.days }} 天・{{ l.reason_label }}{% if l.note %}・{{ l.note }}{% endif %}{% if l.ended_early %}・原本請到 {{ l.planned_end_date }}{% endif %}</div>
+                {% if l.editable %}
+                <div class="lv-actions">
+                    {% if l.state == 'on_leave' %}
+                    <label for="ret-{{ l.id }}">回來上課的第一天</label>
+                    <input type="date" id="ret-{{ l.id }}" value="{{ today }}">
+                    <button class="btn-sm" onclick="endLeave({{ l.id }})">銷假</button>
+                    {% endif %}
+                    <button class="btn-sm danger" onclick="deleteLeave({{ l.id }})">{% if l.state == 'upcoming' %}取消這次請假{% else %}刪除{% endif %}</button>
+                </div>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="muted" style="margin:0;">沒有請假紀錄</p>
+        {% endif %}
+        {% else %}
+        <div class="empty" style="padding:12px 0;">沒有會籍（只上教練課、或還沒買會籍）。在「營收」登記會籍並填客人姓名，會自動建立會籍。</div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="md-col">
+    <div class="panel">
+        <div class="panel-head">
+            <h2>教練課合約（{{ contracts|length }}）</h2>
+            <a class="btn-ghost" href="/admin/contracts/page?view=all&q={{ member.name|urlencode }}">到合約頁</a>
+        </div>
+        {% if contracts %}
+        <div class="ct-list">
+            {% for k in contracts %}
+            <div class="ct-card {% if k.status == 'refunded' or k.remaining <= 0 %}done{% endif %}">
+                <div class="ct-top">
+                    <b>#{{ k.contract_no or k.id }}　{{ k.coach_name }}・{{ k.course_label }}</b>
+                    <span class="badge badge-{{ k.status }}">{{ k.status_label }}</span>
+                </div>
+                <div class="ct-sessions">
+                    <span class="big">{{ k.remaining if k.remaining > 0 else 0 }}</span> 堂剩餘<span class="muted">（已上 {{ k.used }} / {{ k.total }}）</span>
+                </div>
+                <div class="muted">
+                    購買 {{ k.purchase_date }}{% if k.last_session %}・最近上課 {{ k.last_session }}{% endif %}{% if k.expiry_date %}・到期 {{ k.expiry_date }}{% endif %}{% if k.partner_names %}・1對2 同伴：{{ k.partner_names }}{% endif %}
+                </div>
+                {% if k.balance and k.balance.unpaid > 0 and k.balance.paid > 0 %}<div class="ct-unpaid">未收 {{ (k.balance.unpaid)|fmt0 }} 元（應收 {{ (k.balance.due)|fmt0 }}・已收 {{ (k.balance.paid)|fmt0 }}）</div>{% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="empty" style="padding:12px 0;">沒有教練課合約</div>
+        {% endif %}
+    </div>
+
+    <div class="panel">
+        <h2>接下來的課</h2>
+        {% if upcoming %}
+        <ul class="up-list">
+            {% for b in upcoming %}
+            <li><b>{{ b.date }} {{ b.time }}</b>　{{ b.coach_name or "" }}・{{ b.course_label }}</li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <div class="empty" style="padding:12px 0;">沒有已排定的課</div>
+        {% endif %}
+    </div>
+
+    <div class="panel">
+        <h2>到訪紀錄</h2>
+        <div class="vs-grid">
+            <div><span class="k">上次來訪</span><b>{{ visits.last_visit or "沒有紀錄" }}</b></div>
+            <div><span class="k">本月來了</span><b>{{ visits.month_visits }} 天</b></div>
+            <div><span class="k">累計</span><b>{{ visits.total_visits }} 天</b></div>
+        </div>
+        {% if visits.history %}
+        <div class="vs-days">{% for v in visits.history %}<span class="vs-day{% if not v.ok %} bad{% endif %}">{{ v.visit_date[5:] }}</span>{% endfor %}</div>
+        {% endif %}
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <h2>InBody</h2>
+            <a class="btn-ghost" href="/admin/inbody/page">到 InBody 頁</a>
+        </div>
+        {% if inbody %}
+        <div class="table-wrap">
+        <table>
+            <tr><th>測量日</th><th>體重</th><th>骨骼肌</th><th>體脂率</th><th>InBody 分數</th></tr>
+            {% for r in inbody %}
+            <tr><td>{{ r.measured_on }}</td><td>{{ r.weight if r.weight is not none else "—" }}</td><td>{{ r.skeletal_muscle if r.skeletal_muscle is not none else "—" }}</td><td>{{ (r.body_fat_pct ~ "%") if r.body_fat_pct is not none else "—" }}</td><td>{{ r.inbody_score if r.inbody_score is not none else "—" }}</td></tr>
+            {% endfor %}
+        </table>
+        </div>
+        {% else %}
+        <div class="empty" style="padding:12px 0;">還沒有 InBody 紀錄</div>
+        {% endif %}
+    </div>
+</div>
+</div>
+
+<div class="panel">
+    <h2>付款紀錄（最近 30 筆）</h2>
+    <p class="hint">掛在這位會員合約上的收款，以及「客人姓名」填這位會員的收款。</p>
+    {% if payments %}
+    <div class="table-wrap">
+    <table>
+        <tr><th>日期</th><th>品項</th><th>類別</th><th>金額</th><th>付款方式</th></tr>
+        {% for r in payments %}
+        <tr>
+            <td>{{ r.entry_date }}</td>
+            <td>{{ r.item_name }}{% if r.payment_kind and r.payment_kind != 'full' %} <span class="pill idle">{{ {'deposit': '訂金', 'balance': '尾款', 'installment': '分期'}[r.payment_kind] }}</span>{% endif %}</td>
+            <td>{{ category_labels.get(r.item_category, r.item_category) }}</td>
+            <td>${{ (r.amount)|fmt0 }}</td>
+            <td>{{ r.payment_method }}</td>
+        </tr>
+        {% endfor %}
+    </table>
+    </div>
+    {% else %}
+    <div class="empty" style="padding:12px 0;">沒有找到付款紀錄</div>
+    {% endif %}
+</div>
+
+<style>
+    .crumb { margin: 0 0 6px; font-size: 14px; font-weight: 700; }
+    .crumb a { color: var(--muted); text-decoration: none; }
+    .crumb a:hover { color: var(--ink); }
+    .md-tags { display: flex; gap: 8px; flex-wrap: wrap; margin: -10px 0 22px; }
+    .pill.leave-pill { background: var(--info-bg); color: var(--info); }
+    .md-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 24px; align-items: start; }
+    .md-col { min-width: 0; }
+    @media (max-width: 1000px) { .md-grid { grid-template-columns: minmax(0, 1fr); } }
+    .md-dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; font-size: 14.5px; }
+    .md-dl dt { font-weight: 800; color: var(--muted); font-size: 13px; padding-top: 2px; }
+    .md-dl dd { margin: 0; white-space: pre-wrap; word-break: break-word; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .md-h3 { font-size: 15px; font-weight: 900; margin: 20px 0 6px; }
+    .ms-box { border: 2.5px solid var(--ink); border-radius: 14px; padding: 12px 16px; background: var(--soft); }
+    .ms-box.ok { background: var(--ok-bg); }
+    .ms-box.off { background: var(--danger-bg); }
+    .ms-box.leave { background: var(--info-bg); }
+    .ms-status { font-weight: 900; font-size: 17px; }
+    .ms-dates { font-size: 15px; margin-top: 2px; }
+    .ms-left { font-size: 13px; color: var(--muted); margin-top: 2px; }
+    .leave-preview { min-height: 1.4em; margin: 0 0 10px; font-size: 14px; font-weight: 700; color: var(--info); }
+    .lv-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 18px 0 8px; }
+    .lv-head .md-h3 { margin: 0; }
+    .lv-form { border: 2px dashed var(--rule); border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; }
+    .lv-list { display: grid; gap: 8px; }
+    .lv-card { border: 2px solid var(--rule); border-radius: 12px; padding: 8px 12px; }
+    .lv-card.on_leave { border-color: var(--info); background: var(--info-bg); }
+    .lv-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .lv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+    .lv-actions label { margin: 0; font-size: 13px; }
+    .lv-actions input[type=date] { width: auto; flex: 0 1 170px; }
+    .table-wrap { overflow-x: auto; }
+    .table-wrap td, .table-wrap th { white-space: nowrap; }
+    .ct-list { display: grid; gap: 10px; }
+    .ct-card { border: 2px solid var(--ink); border-radius: 14px; padding: 10px 14px; }
+    .ct-card.done { border-color: var(--rule); background: var(--soft); }
+    .ct-top { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .ct-sessions { margin: 4px 0 2px; }
+    .ct-sessions .big { font: italic 800 30px/1 var(--display); color: var(--accent); margin-right: 4px; }
+    .ct-card.done .ct-sessions .big { color: var(--muted); }
+    .ct-unpaid { margin-top: 4px; font-size: 13px; font-weight: 800; color: var(--danger); }
+    .up-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14.5px; }
+    .up-list li { padding: 6px 10px; background: var(--soft); border-radius: 10px; }
+    .vs-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .vs-grid > div { background: var(--soft); border: 2px solid var(--rule); border-radius: 12px; padding: 8px 12px; }
+    .vs-grid .k { display: block; font-size: 12.5px; color: var(--muted); font-weight: 700; }
+    .vs-days { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+    .vs-day { font-size: 12.5px; font-weight: 700; padding: 1px 9px; border: 1.5px solid var(--ink); border-radius: 999px; background: var(--ok-bg); }
+    .vs-day.bad { background: var(--danger-bg); }
+</style>
+<script>
+    const MEMBER_ID = {{ member.id }};
+    const UNTIL = {{ (membership.until if membership else None) | tojson }};
+    const dayDiff = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000);
+    const addDays = (d, n) => { const x = new Date(d + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+
+    async function post(url, payload) {
+        const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload ?? {}) });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : "操作失敗（" + res.status + "）");
+        return body;
+    }
+    const showMsg = (id, cls, text) => { const el = document.getElementById(id); el.className = "msg " + cls; el.style.display = "block"; el.textContent = text; };
+
+    function toggleEdit() {
+        const edit = document.getElementById("profile-edit");
+        const open = edit.style.display === "none";
+        edit.style.display = open ? "block" : "none";
+        document.getElementById("profile-view").style.display = open ? "none" : "grid";
+    }
+    async function saveProfile() {
+        try {
+            await post(`/admin/members/${MEMBER_ID}/profile`, {
+                name: document.getElementById("e-name").value, member_no: document.getElementById("e-no").value,
+                phone: document.getElementById("e-phone").value, note: document.getElementById("e-note").value,
+            });
+            location.reload();
+        } catch (e) { showMsg("profile-msg", "error", e.message); }
+    }
+
+    function toggleLeaveForm() {
+        const form = document.getElementById("leave-form");
+        const open = form.style.display === "none";
+        form.style.display = open ? "block" : "none";
+        document.getElementById("leave-toggle").textContent = open ? "收起" : "＋ 登記請假";
+        if (open) previewLeave();
+    }
+    function previewLeave() {
+        const s = document.getElementById("l-start").value, e = document.getElementById("l-end").value;
+        const out = document.getElementById("leave-preview");
+        if (!s || !e || !UNTIL) { out.textContent = ""; return; }
+        const days = dayDiff(s, e) + 1;
+        out.textContent = days > 0 ? `請假 ${days} 天，會籍到期日 ${UNTIL} → ${addDays(UNTIL, days)}` : "結束日不能早於開始日";
+    }
+    async function createLeave() {
+        const payload = {
+            start_date: document.getElementById("l-start").value, end_date: document.getElementById("l-end").value,
+            reason: document.getElementById("l-reason").value, note: document.getElementById("l-note").value.trim() || null,
+        };
+        if (!payload.start_date || !payload.end_date) return showMsg("leave-msg", "error", "請選擇開始日和結束日");
+        try {
+            const r = await post(`/admin/members/${MEMBER_ID}/leaves`, payload);
+            alert(`已登記請假 ${r.days} 天，會籍到期日改為 ${r.membership_active_until}`);
+            location.reload();
+        } catch (e) { showMsg("leave-msg", "error", e.message); }
+    }
+    async function endLeave(id) {
+        const ret = document.getElementById(`ret-${id}`).value;
+        if (!ret) { alert("請選擇回來上課的第一天"); return; }
+        if (!confirm(`確定銷假？${ret} 起恢復上課，會籍到期日依實際請假天數重算。`)) return;
+        try { const r = await post(`/admin/members/${MEMBER_ID}/leaves/${id}/end`, { return_date: ret }); alert(`已銷假，會籍到期日改為 ${r.membership_active_until}`); location.reload(); }
+        catch (e) { alert(e.message); }
+    }
+    async function deleteLeave(id) {
+        if (!confirm("刪除這筆請假？順延的天數會從會籍到期日扣回去。（建錯資料、或還沒開始就取消時用）")) return;
+        try { const r = await post(`/admin/members/${MEMBER_ID}/leaves/${id}/delete`); alert(`已刪除，會籍到期日改為 ${r.membership_active_until}`); location.reload(); }
+        catch (e) { alert(e.message); }
+    }
+
+    async function issueBindingCode() {
+        try { const d = await post(`/admin/members/${MEMBER_ID}/binding-code`); alert(`綁定碼：${d.code}\n效期至：${d.expires_at}\n\n請口頭告知會員本人。`); }
+        catch (e) { alert(e.message); }
+    }
+    async function unbindLine() {
+        if (!confirm("確定要解除這位會員的 LINE 綁定嗎？\n解除後 LINE 選單會退回通用版，需要時再重新產生綁定碼。")) return;
+        try { await post(`/admin/members/${MEMBER_ID}/unbind`); location.reload(); } catch (e) { alert(e.message); }
+    }
+</script>
+{% endblock %}

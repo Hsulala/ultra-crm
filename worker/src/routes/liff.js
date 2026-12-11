@@ -9,6 +9,7 @@ import { bookNextWeek, bookingOut, cancelBooking, rescheduleBooking, bookingsFor
 import { availableSlots, getPattern, monthAvailability, setPattern } from '../services/availability.js';
 import { activeContractsForCoach, contractsForMember, membersForContract, membersForContracts } from '../services/contracts.js';
 import { cardToken, membershipActive, visitSummary } from '../services/checkins.js';
+import { currentLeave } from '../services/leaves.js';
 import { FIELDS, checkImage, cleanValues, coachPickList, coachSettings, createRecord, extractFromImage, isPickableMember, previousRecord, recordById, recordsOfMember } from '../services/inbody.js';
 import { fileLinks } from './inbody.js';
 import { sessionsOfContract, setSignin, signinList, venueTicketSummary } from '../services/signin.js';
@@ -123,12 +124,15 @@ liff.get('/membership-card', async (c) => {
   // 場租學生沒有會籍，卡上顯示票券剩餘張數（入場時由櫃檯掃卡扣票）
   const venue = (await memberKind(c.get('db'), member.id)) === 'venue_student';
   const tickets = venue ? await venueTicketSummary(c.get('db'), member.id, today) : null;
+  // 請假中：卡上顯示請假期間（會籍迄日已經順延過了）
+  const leave = venue ? null : await currentLeave(c.get('db'), member.id, today);
   return c.json({
     name: member.name, member_no: member.member_no, card_no: member.membership_card_no ?? null,
     start: member.membership_start_date ?? null, until: until ?? null, today,
     active: venue ? tickets.remaining > 0 : membershipActive(member, today),
     venue, ticket_remaining: tickets ? tickets.remaining : null,
     last_visit: visits.last_visit, checked_in_today: visits.checked_in_today, month_visits: visits.month_visits,
+    leave: leave ? { start_date: leave.start_date, end_date: leave.end_date, days: leave.extended_days } : null,
   });
 });
 

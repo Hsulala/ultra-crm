@@ -35,6 +35,48 @@
 </div>
 {% endif %}
 
+{% if watch and (watch.memberships or watch.contracts) %}
+<div class="panel">
+    <div class="panel-head">
+        <h2>續約追蹤</h2>
+        <span class="hint" style="margin:0;">會籍前後 {{ watch.window_days }} 天內到期、教練課剩 2 堂以下的人，方便主動提醒續約</span>
+    </div>
+    <div class="watch-grid">
+        <div>
+            <div class="watch-title">會籍快到期／剛到期（{{ watch.memberships|length }}）</div>
+            {% if watch.memberships %}
+            <table class="watch-table">
+                <tr><th>會員</th><th>到期日</th><th></th></tr>
+                {% for w in watch.memberships %}
+                <tr>
+                    <td><a href="/admin/members/{{ w.id }}/page" class="name-link">{{ w.name }}</a>{% if w.on_leave %} <span class="pill idle">請假中</span>{% endif %}{% if w.phone %}<div class="muted-sm"><a href="tel:{{ w.phone }}">{{ w.phone }}</a></div>{% endif %}</td>
+                    <td>{{ w.until }}</td>
+                    <td>{% if w.days_left < 0 %}<span class="badge badge-refunded">過期 {{ -w.days_left }} 天</span>{% elif w.days_left == 0 %}<span class="badge badge-refunded">今天到期</span>{% else %}<span class="badge">剩 {{ w.days_left }} 天</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </table>
+            {% else %}<div class="empty" style="padding:10px 0;">沒有</div>{% endif %}
+        </div>
+        <div>
+            <div class="watch-title">教練課快上完（{{ watch.contracts|length }}）</div>
+            {% if watch.contracts %}
+            <table class="watch-table">
+                <tr><th>學員</th><th>教練</th><th>剩餘</th><th>最近上課</th></tr>
+                {% for w in watch.contracts %}
+                <tr>
+                    <td>{% for st in w.students %}<a href="/admin/members/{{ st.id }}/page" class="name-link">{{ st.name }}</a>{% if not loop.last %}、{% endif %}{% endfor %}</td>
+                    <td>{{ w.coach_name }}<span class="muted-sm">・{{ w.course_label }}</span></td>
+                    <td>{% if w.remaining <= 0 %}<span class="badge badge-refunded">已上完</span>{% else %}<span class="badge">剩 {{ w.remaining }} 堂</span>{% endif %}</td>
+                    <td>{{ w.last_session or "—" }}</td>
+                </tr>
+                {% endfor %}
+            </table>
+            {% else %}<div class="empty" style="padding:10px 0;">沒有</div>{% endif %}
+        </div>
+    </div>
+</div>
+{% endif %}
+
 <div class="panel">
     <h2>新增會員 / 教練</h2>
     <p class="hint">選會籍方案就會自動算出迄日（也可以手動改）。在「營收」登記會籍並填客人姓名時，系統會自動延長會籍，通常不用在這裡填。單次會籍不用填。</p>
@@ -47,6 +89,10 @@
         <div>
             <label>姓名</label>
             <input type="text" id="f-name" placeholder="姓名">
+        </div>
+        <div>
+            <label>電話（選填）</label>
+            <input type="tel" id="f-phone" placeholder="0912-345-678" inputmode="tel">
         </div>
         <div>
             <label>身分</label>
@@ -80,11 +126,11 @@
     </div>
 </div>
 
-<div class="panel">
+<div class="panel" id="member-list">
     <h2>會員名單（共 {{ total }} 位）</h2>
     <div class="form-row" style="margin-bottom:16px;">
-        <div>
-            <input type="text" id="f-search" placeholder="搜尋姓名或會員編號..." value="{{ q }}" onkeydown="if(event.key==='Enter') doSearch()">
+        <div style="flex: 2 1 240px;">
+            <input type="search" id="f-search" placeholder="搜尋姓名、會員編號或電話" value="{{ q }}" onkeydown="if(event.key==='Enter') doSearch()" enterkeyhint="search">
         </div>
         <div>
             <select id="f-kind" onchange="doSearch()">
@@ -93,6 +139,7 @@
                 <option value="membership" {% if kind == "membership" %}selected{% endif %}>會員（只買會籍）</option>
                 <option value="venue_student" {% if kind == "venue_student" %}selected{% endif %}>場租學生</option>
                 <option value="coach" {% if kind == "coach" %}selected{% endif %}>教練</option>
+                <option value="on_leave" {% if kind == "on_leave" %}selected{% endif %}>請假中</option>
             </select>
         </div>
         <div style="display:flex; align-items:flex-end;">
@@ -101,11 +148,12 @@
     </div>
     {% if members %}
     <table>
-        <tr><th>會員編號</th><th>姓名</th><th>身分</th><th>會籍起訖日</th><th>綁定狀態</th><th>操作</th></tr>
+        <tr><th>會員編號</th><th>姓名</th><th>電話</th><th>身分</th><th>會籍起訖日</th><th>綁定狀態</th><th>操作</th></tr>
         {% for m in members %}
         <tr id="row-{{ m.id }}">
             <td>{{ m.member_no }}</td>
-            <td>{{ m.name }}{% if not m.is_active %} <span class="badge" style="background:#eeedea;color:#5d5c58;">已停用</span>{% endif %}</td>
+            <td><a href="/admin/members/{{ m.id }}/page" class="name-link" title="看會員詳細資料">{{ m.name }}</a>{% if not m.is_active %} <span class="badge" style="background:#eeedea;color:#5d5c58;">已停用</span>{% endif %}{% if m.leave %} <span class="pill idle" title="{{ m.leave.start_date }}～{{ m.leave.end_date }}">請假中</span>{% endif %}</td>
+            <td>{{ m.phone or "—" }}</td>
             <td><span class="badge badge-{{ m.kind }}">{{ {"student": "學員", "membership": "會員", "venue_student": "場租學生", "coach": "教練"}[m.kind] if m.kind else "未設定" }}</span></td>
             <td id="membership-display-{{ m.id }}">
                 {% if m.membership_start_date or m.membership_active_until %}
@@ -118,13 +166,13 @@
             <td>{% if m.line_user_id %}<span class="pill ok">已綁定</span>{% else %}<span class="pill idle">未綁定</span>{% endif %}</td>
             <td>
                 <button onclick="issueBindingCode({{ m.id }})" class="btn-sm">產生綁定碼</button>
-                {% if m.line_user_id %}<button onclick="unbindLine('/admin/members/{{ m.id }}/unbind', '{{ m.name }}')" class="btn-sm danger">解除綁定</button>{% endif %}
+                {% if m.line_user_id %}<button onclick="unbindLine('/admin/members/{{ m.id }}/unbind', this.dataset.name)" data-name="{{ m.name }}" class="btn-sm danger">解除綁定</button>{% endif %}
                 <button onclick="toggleMembershipEdit({{ m.id }}, '{{ m.membership_start_date or '' }}', '{{ m.membership_active_until or '' }}')" class="btn-sm">編輯會籍</button>
-                {% if m.is_active %}<button onclick="deleteMember({{ m.id }}, '{{ m.name }}')" class="btn-sm danger">刪除</button>{% else %}<button onclick="activateMember({{ m.id }})" class="btn-sm">恢復啟用</button>{% endif %}
+                {% if m.is_active %}<button onclick="deleteMember({{ m.id }}, this.dataset.name)" data-name="{{ m.name }}" class="btn-sm danger">刪除</button>{% else %}<button onclick="activateMember({{ m.id }})" class="btn-sm">恢復啟用</button>{% endif %}
             </td>
         </tr>
         <tr id="membership-edit-{{ m.id }}" style="display:none;">
-            <td colspan="6" style="background:var(--accent-soft);">
+            <td colspan="7" style="background:var(--accent-soft);">
                 <div class="form-row" style="margin-bottom:0; align-items:flex-end;">
                     <div><label>續約方案</label><select id="edit-plan-{{ m.id }}" onchange="applyPlan('edit-plan-{{ m.id }}', 'edit-start-{{ m.id }}', 'edit-end-{{ m.id }}')"><option value="">手動填日期</option><option value="1">單月</option><option value="6">半年</option><option value="12">年繳</option></select></div>
                     <div><label>會籍起日</label><input type="date" id="edit-start-{{ m.id }}" onchange="applyPlan('edit-plan-{{ m.id }}', 'edit-start-{{ m.id }}', 'edit-end-{{ m.id }}')"></div>
@@ -137,15 +185,27 @@
     </table>
     {% if pages > 1 %}
     <div style="display:flex; gap:14px; justify-content:center; margin-top:14px; font-size:14px;">
-        {% if page > 1 %}<a href="/admin/members/page?q={{ q|urlencode }}&kind={{ kind }}&page={{ page - 1 }}" style="font-weight:700">上一頁</a>{% endif %}
+        {% if page > 1 %}<a href="/admin/members/page?q={{ q|urlencode }}&kind={{ kind }}&page={{ page - 1 }}#member-list" style="font-weight:700">上一頁</a>{% endif %}
         <span>第 {{ page }} / {{ pages }} 頁</span>
-        {% if page < pages %}<a href="/admin/members/page?q={{ q|urlencode }}&kind={{ kind }}&page={{ page + 1 }}" style="font-weight:700">下一頁</a>{% endif %}
+        {% if page < pages %}<a href="/admin/members/page?q={{ q|urlencode }}&kind={{ kind }}&page={{ page + 1 }}#member-list" style="font-weight:700">下一頁</a>{% endif %}
     </div>
     {% endif %}
     {% else %}
     <div class="empty">目前沒有會員資料</div>
     {% endif %}
 </div>
+
+<style>
+    a.name-link { color: var(--ink); font-weight: 700; text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+    a.name-link:hover { background: var(--accent-soft); }
+    .watch-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+    .watch-title { font-size: 14px; font-weight: 800; margin-bottom: 6px; }
+    .watch-grid > div { min-width: 0; overflow-x: auto; }
+    table.watch-table td, table.watch-table th { padding: 7px 8px; white-space: nowrap; }
+    .muted-sm { color: var(--muted); font-size: 12.5px; }
+    @media (max-width: 900px) { .watch-grid { grid-template-columns: 1fr; } }
+    input[type=search] { -webkit-appearance: none; appearance: none; }
+</style>
 
 <div class="panel" style="font-size:13px; color:#666;">
     場租教練不算會員，名單、綁定碼都在左側選單的
@@ -159,7 +219,8 @@
         const params = new URLSearchParams();
         if (q) params.set("q", q);
         if (kind) params.set("kind", kind);
-        location.href = "/admin/members/page" + (params.toString() ? "?" + params : "");
+        // 有搜尋條件時直接捲到名單（手機上不用再往下滑過上面的區塊）
+        location.href = "/admin/members/page" + (params.toString() ? "?" + params + "#member-list" : "");
     }
 
     // 台北今天（YYYY-MM-DD）
@@ -186,6 +247,7 @@
         const payload = {
             member_no: document.getElementById("f-member-no").value.trim(),
             name: document.getElementById("f-name").value.trim(),
+            phone: document.getElementById("f-phone").value.trim() || null,
             role: document.getElementById("f-role").value,
             membership_start_date: document.getElementById("f-membership-start").value || null,
             membership_active_until: document.getElementById("f-membership-end").value || null,

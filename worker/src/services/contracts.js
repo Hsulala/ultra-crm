@@ -56,7 +56,8 @@ export async function createContract(db, p) {
   let newMemberNo = null;
   if (p.new_student_name) {
     newMemberNo = await nextMemberNo(db);
-    statements.push(insertStmt(db, 'members', { member_no: newMemberNo, name: p.new_student_name, role: 'student' }));
+    // 新學員的電話也一起存（以前表單有填，但沒有地方存）
+    statements.push(insertStmt(db, 'members', { member_no: newMemberNo, name: p.new_student_name, role: 'student', phone: p.new_student_phone?.trim() || null }));
   }
   const count = memberIds.length + (newMemberNo ? 1 : 0);
   if (!count) throw new ContractError('合約至少要有一位學員');
