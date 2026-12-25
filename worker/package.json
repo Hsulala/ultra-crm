@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
-    "hono": "^4.13.13",
+    "hono": "^4.13.28",
     "jose": "^6.2.13",
     "nunjucks": "^3.2.4"
   },

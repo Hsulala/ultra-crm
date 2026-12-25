@@ -1,5 +1,5 @@
 // 後台登入工作階段：簽章 Cookie（對應原本 Starlette SessionMiddleware：名稱 session、14 天、SameSite=Lax、HttpOnly）。
-// 內容只放 admin_user_id 與到期時間；每次請求仍會重新查帳號是否啟用（見 auth.js）。
+// 內容只放 admin_user_id 與到期時間；每次請求仍會重新查帳號是否啟用、登入之後有沒有改過密碼（見 auth.js）。
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 
 const NAME = 'session';
@@ -25,7 +25,7 @@ export async function readSession(c, secret) {
     if (!ok) return {};
     const data = JSON.parse(new TextDecoder().decode(fromB64url(payload)));
     if (!data.exp || data.exp < Date.now()) return {};
-    return data.s ?? {};
+    return { ...data.s, issued_at: data.exp - MAX_AGE * 1000 };
   } catch {
     return {};
   }

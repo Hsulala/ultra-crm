@@ -95,8 +95,8 @@
         const box = document.getElementById("next-" + id);
         box.querySelectorAll("button").forEach((b) => { b.disabled = true; });
         try {
-            const r = await apiFetch("/api/liff/bookings/" + id + "/next", DEV_LINE_USER_ID, { method: "POST" });
-            if (!r) return;
+            const r = await apiPostAsk("/api/liff/bookings/" + id + "/next", DEV_LINE_USER_ID, {});
+            if (!r) { box.querySelectorAll("button").forEach((b) => { b.disabled = false; }); return; }
             const when = `${r.slot_date.slice(5).replace("-", "/")} ${r.slot_start_time.slice(0, 5)}`;
             showMsg(r.already ? `下週 ${when} 已經約好了` : `已約好下一堂：${when}`, true);
             box.innerHTML = `<button class="undo" disabled>✓ 下一堂 ${when} 已約</button>`;

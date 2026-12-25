@@ -39,8 +39,23 @@ async function apiFetch(path, devLineUserId, options = {}) {
   });
 
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail || `請求失敗（${response.status}）`);
+    const { detail } = await response.json().catch(() => ({}));
+    const error = new Error((typeof detail === "string" ? detail : detail && detail.message) || `請求失敗（${response.status}）`);
+    if (detail && detail.confirm) error.confirm = detail.confirm;
+    throw error;
   }
   return response.json();
+}
+
+// 送出後伺服器可能要再確認一次（例如約超過剩餘堂數）：問過使用者，再帶著同名參數重送。使用者按取消回 null
+async function apiPostAsk(path, devLineUserId, payload) {
+  for (;;) {
+    try {
+      return await apiFetch(path, devLineUserId, { method: "POST", body: JSON.stringify(payload) });
+    } catch (error) {
+      if (!error.confirm || payload[error.confirm]) throw error;
+      if (!confirm(error.message)) return null;
+      payload[error.confirm] = true;
+    }
+  }
 }

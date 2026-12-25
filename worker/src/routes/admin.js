@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { currentAdmin, requireRole, verifyLineIdToken, verifyPassword } from '../lib/auth.js';
 import { HttpError, fail, parseBody, pathId, queryParam, readJson } from '../lib/http.js';
 import { clearSession, readSession, writeSession } from '../lib/session.js';
+import { clearAccount, clearFails, countFail, lockedMinutes, loginKeys } from '../lib/loginguard.js';
 import { MIN_PASSWORD_LENGTH, bindLine, findByLine, markLogin, pendingLine, pendingLineSession, setPassword, unbindLine } from '../services/staff.js';
 import { addDays, isDate, monthBounds, monthWeeks, nowMs, pad, taipeiParts, taipeiToday } from '../lib/time.js';
 import { fromCents, money } from '../lib/money.js';
@@ -39,7 +40,7 @@ const itemsJson = async (db) => {
 const loginPage = async (c, extra = {}, status = 200) => {
   const pending = pendingLine(await readSession(c, c.env.SESSION_SECRET_KEY));
   return render(c, 'admin/login.html', {
-    denied: Boolean(Number(c.req.query('denied') ?? 0)), error: null, line_pending: pending ? { name: pending.name } : null, ...extra,
+    denied: Boolean(Number(c.req.query('denied') ?? 0)), changed: Boolean(Number(c.req.query('changed') ?? 0)), error: null, line_pending: pending ? { name: pending.name } : null, ...extra,
   }, status);
 };
 admin.get('/login', (c) => loginPage(c));
@@ -50,10 +51,15 @@ admin.post('/login', async (c) => {
   const password = typeof form.password === 'string' ? form.password : null;
   if (username === null || password === null) fail(422, [{ type: 'missing', loc: ['body', username === null ? 'username' : 'password'], msg: 'Field required' }]);
   const db = c.get('db');
+  const guard = loginKeys(c.req.header('cf-connecting-ip'), username);
+  const wait = await lockedMinutes(db, guard);
+  if (wait) return loginPage(c, { error: `輸錯太多次，請 ${wait} 分鐘後再試。忘記密碼請聯絡店長重設。` }, 429);
   const user = await db.first('SELECT * FROM admin_users WHERE username = ? LIMIT 1', username);
   if (!user || !user.is_active || !(await verifyPassword(password, user.password_hash))) {
+    await countFail(db, guard);
     return loginPage(c, { error: '帳號或密碼錯誤' }, 401);
   }
+  await clearFails(db, guard);
   // 剛剛用 LINE 驗證過、還沒綁定：帳密正確就把那個 LINE 綁到這個帳號
   const pending = pendingLine(await readSession(c, c.env.SESSION_SECRET_KEY));
   let msg = '';
@@ -93,8 +99,15 @@ admin.get('/me/page', async (c) => {
 admin.post('/me/password', async (c) => {
   const user = await currentAdmin(c);
   const p = parseBody(await readJson(c), { current_password: 'str', new_password: 'str' });
-  if (!(await verifyPassword(p.current_password, user.password_hash))) fail(400, '目前的密碼不正確');
-  await setPassword(c.get('db'), user.id, p.new_password);
+  const db = c.get('db');
+  // 目前的密碼輸錯跟登入算同一份次數
+  const guard = loginKeys(c.req.header('cf-connecting-ip'), user.username);
+  const wait = await lockedMinutes(db, guard);
+  if (wait) fail(429, `輸錯太多次，請 ${wait} 分鐘後再試`);
+  if (!(await verifyPassword(p.current_password, user.password_hash))) { await countFail(db, guard); fail(400, '目前的密碼不正確'); }
+  await setPassword(db, user.id, p.new_password);
+  await clearFails(db, guard);
+  await writeSession(c, c.env.SESSION_SECRET_KEY, { admin_user_id: user.id }); // 這台裝置繼續登入，其他裝置要重新登入
   return c.json({ status: 'ok' });
 });
 // 從「我的帳號」按「綁定 LINE」：LIFF 頁拿到 ID Token 送來這裡
@@ -121,13 +134,15 @@ export async function dashboard(c) {
   const target = d ? d : today;
   const p = taipeiParts(nowMs());
   const canWork = ['manager', 'front_desk', 'super_admin'].includes(user.role);
+  // 營收金額跟營收報表同一個規則，只有店長以上看得到（櫃台結帳前也不該先知道應有現金，見現金對帳頁）
+  const seesRevenue = ['manager', 'super_admin'].includes(user.role);
   // 彼此無關的查詢同時送出
   const [daily, monthly, courseCount, venueCount, cashCents, grid, venueRows, entries, itemsJs, payments, shiftStatus, visitorCount] = await Promise.all([
-    dailySummary(db, today),
-    monthlySummary(db, p.year, p.month),
+    seesRevenue ? dailySummary(db, today) : null,
+    seesRevenue ? monthlySummary(db, p.year, p.month) : null,
     db.value("SELECT count(*) FROM bookings WHERE slot_date = ? AND status <> 'cancelled'", today),
     db.value("SELECT count(*) FROM venue_bookings WHERE slot_date = ? AND status <> 'cancelled'", today),
-    db.value(`SELECT coalesce(CAST(round(sum(amount * 100)) AS INTEGER), 0) FROM revenue_details WHERE entry_date = ? AND ${cash.IS_CASH_SQL}`, today),
+    seesRevenue ? db.value(`SELECT coalesce(CAST(round(sum(amount * 100)) AS INTEGER), 0) FROM revenue_details WHERE entry_date = ? AND ${cash.IS_CASH_SQL}`, today) : null,
     buildDayGrid(db, target),
     db.all('SELECT id, name FROM venue_rental_coaches WHERE is_active = 1 ORDER BY name, id'),
     canWork ? db.all('SELECT * FROM revenue_details WHERE entry_date = ? ORDER BY id DESC', today) : null,
@@ -144,7 +159,6 @@ export async function dashboard(c) {
     visitors: Number(visitorCount),
     ...upcomingClasses(grid, p.hour),
   } : null;
-  const todayCash = Number(cashCents) / 100;
   const contractOptions = Object.fromEntries(grid.columns.map((col) => [String(col.coach_id), col.contract_options]));
   const venueOptions = venueRows.map((v) => ({ id: v.id, name: v.name }));
   const workbench = canWork ? {
@@ -159,7 +173,8 @@ export async function dashboard(c) {
   } : {};
   return render(c, 'admin/dashboard.html', {
     current_user: user, active: 'dashboard', can_work: canWork, ...workbench, today_card: todayCard,
-    today_revenue: daily.total, month_revenue: monthly.total, today_booking_count: todayBookings, today_cash_sales: todayCash,
+    revenue: seesRevenue ? { today: daily.total, month: monthly.total, today_cash: Number(cashCents) / 100 } : null, today_booking_count: todayBookings,
+    can_cancel_all: canWork, my_coach_id: user.role === 'coach' ? user.linked_member_id : null,
     target_date: target, prev_date: addDays(target, -1), next_date: addDays(target, 1), is_today: target === today,
     hours: grid.hours, columns: grid.columns, venue_columns: grid.venue_columns, pilates_cells: grid.pilates_cells,
     contract_options_json: pyDumps(contractOptions), venue_coach_options_json: pyDumps(venueOptions), pilates_contract_options_json: pyDumps(grid.pilates_contract_options), trial_coaches_json: pyDumps(grid.columns.map((col) => ({ id: col.coach_id, name: col.coach_name }))),
@@ -185,9 +200,13 @@ admin.post('/accounts', async (c) => {
 });
 // 忘記密碼：超級管理者直接設新密碼，再告訴對方
 admin.post('/accounts/:id/password', async (c) => {
-  await requireRole(c, 'super_admin');
+  const me = await requireRole(c, 'super_admin');
   const p = parseBody(await readJson(c), { password: 'str' });
-  await setPassword(c.get('db'), pathId(c, 'id'), p.password);
+  const db = c.get('db');
+  const id = pathId(c, 'id');
+  await setPassword(db, id, p.password);
+  await clearAccount(db, (await db.first('SELECT username FROM admin_users WHERE id = ?', id)).username);
+  if (id === me.id) await writeSession(c, c.env.SESSION_SECRET_KEY, { admin_user_id: id });
   return c.json({ status: 'success' });
 });
 // 員工離職、換手機：解除他的 LINE 登入（帳號本身不動）
@@ -232,24 +251,35 @@ admin.post('/accounts/:id/activate', async (c) => {
 });
 
 // ---------- 約課 ----------
+// allow_past（補登過去的日期）、allow_over（約超過剩餘堂數）：沒帶的話先回 409 問一次，畫面確認後才帶 true 重送
+const pastRule = (p) => (p.allow_past ? 'allow' : 'ask');
 admin.post('/bookings', async (c) => {
   await currentAdmin(c);
   const db = c.get('db');
-  const p = parseBody(await readJson(c), { coach_id: 'int?', contract_id: 'int', slot_date: 'date', slot_start_time: 'time' });
+  const p = parseBody(await readJson(c), { coach_id: 'int?', contract_id: 'int', slot_date: 'date', slot_start_time: 'time', allow_past: ['bool', false], allow_over: ['bool', false] });
   const contract = await db.first('SELECT * FROM contracts WHERE id = ?', p.contract_id);
   if (!contract) fail(404, '找不到合約');
-  const b = await createBooking(db, { coachId: p.coach_id, contractId: p.contract_id, slotDate: p.slot_date, slotTime: p.slot_start_time, area: contract.course_type, createdById: p.coach_id });
+  const b = await createBooking(db, { coachId: p.coach_id, contractId: p.contract_id, slotDate: p.slot_date, slotTime: p.slot_start_time, area: contract.course_type, createdById: p.coach_id, past: pastRule(p), over: p.allow_over ? 'allow' : 'ask' });
   return c.json(bookingOut(b));
 });
+// 店長、櫃台可以取消任何一堂；教練帳號只能取消自己的（跟 LINE 上一樣）
 admin.post('/bookings/:id/cancel', async (c) => {
-  await currentAdmin(c);
-  return c.json(bookingOut(await cancelBooking(c.get('db'), pathId(c, 'id'))));
+  const user = await currentAdmin(c);
+  const db = c.get('db');
+  const id = pathId(c, 'id');
+  if (user.role === 'coach') {
+    const b = await db.first('SELECT coach_id FROM bookings WHERE id = ?', id);
+    if (!b) fail(404, '找不到這筆預約');
+    if (user.linked_member_id == null) fail(403, '這個帳號還沒設定是哪位教練，請店長或櫃台取消');
+    if (b.coach_id !== user.linked_member_id) fail(403, '只能取消自己的課，別人的課請找店長或櫃台');
+  }
+  return c.json(bookingOut(await cancelBooking(db, id)));
 });
 // 體驗課：不需要合約，同時記一筆體驗費營收
 admin.post('/trial-bookings', async (c) => {
   const user = await requireRole(c, 'manager', 'front_desk');
-  const p = parseBody(await readJson(c), { coach_id: 'int', area: 'str', slot_date: 'date', slot_start_time: 'time', customer_name: 'str', customer_phone: 'str?', payment_method: 'str?', fee: 'float?' });
-  const t = await createTrialBooking(c.get('db'), { ...p, admin_id: user.id });
+  const p = parseBody(await readJson(c), { coach_id: 'int', area: 'str', slot_date: 'date', slot_start_time: 'time', customer_name: 'str', customer_phone: 'str?', payment_method: 'str?', fee: 'float?', allow_past: ['bool', false] });
+  const t = await createTrialBooking(c.get('db'), { ...p, admin_id: user.id, past: pastRule(p) });
   return c.json({ status: 'success', id: t.id });
 });
 admin.post('/trial-bookings/:id/cancel', async (c) => {
@@ -258,12 +288,12 @@ admin.post('/trial-bookings/:id/cancel', async (c) => {
 });
 admin.post('/venue-bookings', async (c) => {
   await currentAdmin(c);
-  const p = parseBody(await readJson(c), { venue_coach_id: 'int', customer_name: 'str', party_size: ['int', 1], area: ['str', 'strength'], slot_date: 'date', slot_start_time: 'time', slot_number: 'int', customer_phone: 'str?' });
-  const b = await createVenueBooking(c.get('db'), p);
+  const p = parseBody(await readJson(c), { venue_coach_id: 'int', customer_name: 'str', party_size: ['int', 1], area: ['str', 'strength'], slot_date: 'date', slot_start_time: 'time', slot_number: 'int', customer_phone: 'str?', allow_past: ['bool', false] });
+  const b = await createVenueBooking(c.get('db'), { ...p, past: pastRule(p) });
   return c.json({ status: 'success', id: b.id });
 });
 admin.post('/venue-bookings/:id/cancel', async (c) => {
-  await currentAdmin(c);
+  await requireRole(c, 'manager', 'front_desk');
   await cancelVenueBooking(c.get('db'), pathId(c, 'id'));
   return c.json({ status: 'success' });
 });

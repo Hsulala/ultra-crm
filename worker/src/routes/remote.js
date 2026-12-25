@@ -83,7 +83,7 @@ remote.get('/backup', async (c) => {
     const db = c.get('db');
     // inbody_images（InBody 照片）也一樣不放進備份，數字（inbody_records）有備份。
     // richmenu_menus（選單圖片，每列可達 1MB+）不放進備份：單一 SQL 語句超過 D1 的 100KB 上限，還原不了；選單可以在後台重新上傳
-    const names = (await db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT IN ('d1_migrations', 'import_guard', 'richmenu_menus', 'inbody_images') ORDER BY name")).map((r) => r.name);
+    const names = (await db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT IN ('d1_migrations', 'import_guard', 'login_fails', 'richmenu_menus', 'inbody_images') ORDER BY name")).map((r) => r.name);
     const tables = {};
     for (const name of names) {
       const rows = await db.all(`SELECT * FROM "${name.replace(/"/g, '""')}"`);

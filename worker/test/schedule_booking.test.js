@@ -95,7 +95,8 @@ test('每週重複約課：撞到的那幾週回報、其餘照建；週數受�
     sql.exec("INSERT INTO contracts (contract_no, coach_id, course_type, purchase_date, unit_price, total_sessions, used_sessions) VALUES ('A2', 1, 'strength', '2026-10-01', 1000, 5, 0)");
     sql.exec("INSERT INTO contract_members (contract_id, member_id) VALUES (3, 4)");
     sql.exec("INSERT INTO bookings (coach_id, contract_id, slot_date, slot_start_time, area) VALUES (1, 3, '2026-11-04', '15:00:00', 'strength')");
-    const book = (json) => liff('line-nick', '/api/liff/bookings', { method: 'POST', json: { coach_id: 1, contract_id: 1, area: 'strength', slot_start_time: '15:00:00', ...json } });
+    // 合約 1 剩 3 堂、今天已經約了 2 堂 → 會超過，教練確認過（allow_over）才約得成
+    const book = (json) => liff('line-nick', '/api/liff/bookings', { method: 'POST', json: { coach_id: 1, contract_id: 1, area: 'strength', slot_start_time: '15:00:00', allow_over: true, ...json } });
     const r = await book({ slot_date: '2026-10-28', repeat_weeks: 3 }); // 10/28、11/4（撞）、11/11；合約 1 剩 3 堂
     assert.equal(r.status, 200);
     assert.deepEqual(r.data.created.map((b) => b.slot_date), ['2026-10-28', '2026-11-11']);
@@ -124,7 +125,7 @@ test('每週重複約皮拉提斯：名額滿的那週回報', async () => {
     sql.exec('INSERT INTO contract_members (contract_id, member_id) VALUES (3, 3), (3, 4)');
     sql.exec("INSERT INTO bookings (venue_coach_id, contract_id, slot_date, slot_start_time, area) VALUES (1, 2, '2026-11-04', '10:00:00', 'pilates')");
     sql.exec("INSERT INTO bookings (coach_id, contract_id, slot_date, slot_start_time, area) VALUES (2, 3, '2026-11-04', '10:00:00', 'pilates')");
-    const r = await liff('line-nick', '/api/liff/bookings', { method: 'POST', json: { coach_id: 1, contract_id: 1, area: 'pilates', slot_date: '2026-10-28', slot_start_time: '10:00:00', repeat_weeks: 3 } });
+    const r = await liff('line-nick', '/api/liff/bookings', { method: 'POST', json: { coach_id: 1, contract_id: 1, area: 'pilates', slot_date: '2026-10-28', slot_start_time: '10:00:00', repeat_weeks: 3, allow_over: true } });
     assert.equal(r.status, 200);
     assert.deepEqual(r.data.created.map((b) => b.slot_date), ['2026-10-28', '2026-11-11']);
     assert.deepEqual(r.data.conflicts.map((x) => x.slot_date), ['2026-11-04']);

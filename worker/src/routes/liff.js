@@ -5,7 +5,7 @@ import { HttpError, fail, parseBody, queryParam, readJson } from '../lib/http.js
 import { replyMessages, verifySignature } from '../lib/line.js';
 import { CONTACT_KEYWORD, contactFlex } from '../lib/contact.js';
 import { taipeiToday } from '../lib/time.js';
-import { bookNextWeek, bookingOut, cancelBooking, rescheduleBooking, bookingsForCoach, contractUnitCount, createRecurringBookings, createVenueBooking, venueBookingOut } from '../services/bookings.js';
+import { bookNextWeek, bookingOut, cancelBooking, checkNotStarted, rescheduleBooking, bookingsForCoach, contractUnitCount, createRecurringBookings, createVenueBooking, venueBookingOut } from '../services/bookings.js';
 import { availableSlots, getPattern, monthAvailability, setPattern } from '../services/availability.js';
 import { activeContractsForCoach, contractsForMember, membersForContract, membersForContracts } from '../services/contracts.js';
 import { cardToken, membershipActive, visitSummary } from '../services/checkins.js';
@@ -95,7 +95,7 @@ liff.get('/class-records/active-contracts', async (c) => {
   // 約課頁用：已經約了但還沒上的堂數（避免約超過剩餘堂數）、這位教練最近一次幫這份合約約的上課日（排「最近約過」）
   const stats = new Map((await db.all("SELECT contract_id, sum(CASE WHEN status = 'booked' AND slot_date >= ?1 THEN 1 ELSE 0 END) AS upcoming, max(slot_date) AS last_date FROM bookings WHERE coach_id = ?2 AND status <> 'cancelled' GROUP BY contract_id", taipeiToday(), coach.id)).map((r) => [r.contract_id, r]));
   return c.json(rows.map((x) => ({
-    contract_id: x.id, contract_no: x.contract_no, course_type: x.course_type, purchase_date: x.purchase_date,
+    contract_id: x.id, contract_no: x.contract_no, course_type: x.course_type, status: x.status, purchase_date: x.purchase_date,
     student_names: (members.get(x.id) ?? []).map((m) => m.name), remaining_sessions: x.total_sessions - x.used_sessions,
     upcoming_booked: Number(stats.get(x.id)?.upcoming ?? 0), last_booked_date: stats.get(x.id)?.last_date ?? null,
   })));
@@ -225,12 +225,27 @@ liff.get('/bookings/mine', async (c) => {
   ].sort((a, b) => (a.slot_date + a.slot_start_time).localeCompare(b.slot_date + b.slot_start_time)));
 });
 
+// 學員自己約（目前沒有這個畫面，先把規則擋好）：自己的合約、合約上的教練、教練有空的時段，一次一堂
+async function checkStudentBooking(db, member, p) {
+  const k = await db.first('SELECT c.coach_id, c.course_type FROM contracts c JOIN contract_members cm ON cm.contract_id = c.id WHERE c.id = ? AND cm.member_id = ?', p.contract_id, member.id);
+  if (!k) fail(403, '這不是您的合約，無法約課');
+  if (k.coach_id !== p.coach_id || k.course_type !== p.area) fail(400, '教練或課程類型跟合約不符');
+  if (p.repeat_weeks > 1) fail(400, '一次只能約一堂');
+  checkNotStarted(p.slot_date, p.slot_start_time);
+  const units = p.area === 'pilates' ? await contractUnitCount(db, p.contract_id) : 1;
+  const { slots } = await availableSlots(db, { coachId: p.coach_id, date: p.slot_date, area: p.area, units });
+  if (!slots.some((t) => `${t}:00` === p.slot_start_time)) fail(400, '教練這個時段沒有空，請換一個時段');
+}
+
+// allow_over：約超過剩餘堂數時先回 409 問一次，教練確認後才帶 true 重送（學員不行）
 liff.post('/bookings', async (c) => {
   const member = await currentMember(c);
   const db = c.get('db');
-  const p = parseBody(await readJson(c), { coach_id: 'int', contract_id: 'int', slot_date: 'date', slot_start_time: 'time', area: 'str', repeat_weeks: ['int', 1] });
-  if (member.role === 'student' && !await db.first('SELECT 1 FROM contract_members WHERE contract_id = ? AND member_id = ?', p.contract_id, member.id)) fail(403, '這不是您的合約，無法約課');
-  const { created, conflicts } = await createRecurringBookings(db, { weeks: p.repeat_weeks, contractId: p.contract_id, slotDate: p.slot_date, slotTime: p.slot_start_time, area: p.area, createdById: member.id, coachId: p.coach_id });
+  const p = parseBody(await readJson(c), { coach_id: 'int', contract_id: 'int', slot_date: 'date', slot_start_time: 'time', area: 'str', repeat_weeks: ['int', 1], allow_over: ['bool', false] });
+  const isCoach = member.role === 'coach';
+  if (isCoach && p.coach_id !== member.id) fail(403, '只能約自己的課');
+  if (!isCoach) await checkStudentBooking(db, member, p);
+  const { created, conflicts } = await createRecurringBookings(db, { weeks: p.repeat_weeks, contractId: p.contract_id, slotDate: p.slot_date, slotTime: p.slot_start_time, area: p.area, createdById: member.id, coachId: p.coach_id, over: !isCoach ? 'block' : p.allow_over ? 'allow' : 'ask' });
   // 單次約課維持原本的回傳格式；重複約課多附 created（建好的每一週）與 conflicts（撞到的日期與原因）
   return c.json(p.repeat_weeks > 1 ? { ...bookingOut(created[0]), created: created.map(bookingOut), conflicts } : bookingOut(created[0]));
 });
@@ -253,7 +268,8 @@ liff.post('/bookings/:id/next', async (c) => {
   const coach = await requireMemberRole(c, 'coach');
   const id = Number(c.req.param('id'));
   if (!Number.isInteger(id)) fail(404, '找不到這筆預約');
-  const { booking, already } = await bookNextWeek(c.get('db'), { bookingId: id, coachId: coach.id, createdById: coach.id });
+  const p = parseBody((await readJson(c)) ?? {}, { allow_over: ['bool', false] });
+  const { booking, already } = await bookNextWeek(c.get('db'), { bookingId: id, coachId: coach.id, createdById: coach.id, over: p.allow_over ? 'allow' : 'ask' });
   return c.json({ ...bookingOut(booking), already });
 });
 
@@ -327,6 +343,7 @@ liff.get('/schedule', async (c) => {
 liff.post('/venue-bookings', async (c) => {
   const coach = await currentVenueCoach(c);
   const p = parseBody(await readJson(c), { customer_name: 'str', customer_phone: 'str?', party_size: ['int', 1], slot_date: 'date', slot_start_time: 'time', area: ['str', 'strength'] });
+  checkNotStarted(p.slot_date, p.slot_start_time);
   const b = await createVenueBooking(c.get('db'), { ...p, venue_coach_id: coach.id, slot_number: null });
   return c.json(venueBookingOut(b));
 });

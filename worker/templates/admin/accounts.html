@@ -125,7 +125,7 @@
         if (password === null) return;
         if (password.length < MIN_PASSWORD) { alert(`密碼至少要 ${MIN_PASSWORD} 個字`); return; }
         const r = await post(`/admin/accounts/${id}/password`, { password });
-        alert(r.ok ? `已重設「${username}」的密碼，請把新密碼告訴對方。` : (r.detail || "重設失敗"));
+        alert(r.ok ? `已重設「${username}」的密碼，請把新密碼告訴對方。對方已登入的裝置要重新登入。` : (r.detail || "重設失敗"));
     }
 
     async function unbindLine(id, username) {
