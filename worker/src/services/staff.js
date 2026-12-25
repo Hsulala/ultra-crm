@@ -3,7 +3,7 @@
 // 還沒綁定的 LINE 先記在登入工作階段裡（10 分鐘），員工輸入一次帳密後就綁上，之後直接用 LINE 登入。
 import { HttpError } from '../lib/http.js';
 import { hashPassword } from '../lib/auth.js';
-import { nowMs } from '../lib/time.js';
+import { isoUtc, nowMs } from '../lib/time.js';
 
 const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%f000Z','now')";
 export const PENDING_TTL_MS = 10 * 60_000;
@@ -35,9 +35,11 @@ export async function unbindLine(db, userId) {
 
 export const markLogin = (db, userId) => db.run(`UPDATE admin_users SET last_login_at = ${NOW_SQL} WHERE id = ?`, userId);
 
+/** 改密碼。記下時間，之前登入的裝置都要用新密碼重新登入（見 auth.js 的 currentAdmin） */
 export async function setPassword(db, userId, password) {
   if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) throw new HttpError(400, `密碼至少要 ${MIN_PASSWORD_LENGTH} 個字`);
-  const meta = await db.run(`UPDATE admin_users SET password_hash = ?, updated_at = ${NOW_SQL} WHERE id = ?`, await hashPassword(password), userId);
+  const hash = await hashPassword(password);
+  const meta = await db.run(`UPDATE admin_users SET password_hash = ?, password_changed_at = ?, updated_at = ${NOW_SQL} WHERE id = ?`, hash, isoUtc(new Date()), userId);
   if (!meta.changes) throw new HttpError(404, '找不到這個帳號');
 }
 

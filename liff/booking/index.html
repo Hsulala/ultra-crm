@@ -46,7 +46,7 @@
     <div id="upcoming"></div>
 </div>
 
-<script src="../shared.js"></script>
+<script src="../shared.js?v=2"></script>
 <script>
     const DEV_LINE_USER_ID = "dev-coach-dk";
     const AREA_NAMES = { strength: "重訓", pilates: "皮拉提斯" };
@@ -72,7 +72,7 @@
     // ---------- 學員選擇 ----------
     function contractInfo(c) {
         const left = c.remaining_sessions - c.upcoming_booked;
-        return `${AREA_NAMES[c.course_type] || c.course_type}｜剩 ${c.remaining_sessions} 堂，已約 ${c.upcoming_booked} 堂未上｜#${esc(c.contract_no)}${left <= 0 ? "｜⚠ 已約滿" : ""}`;
+        return `${AREA_NAMES[c.course_type] || c.course_type}${c.status === "free" ? "（FREE）" : ""}｜剩 ${c.remaining_sessions} 堂，已約 ${c.upcoming_booked} 堂未上｜#${esc(c.contract_no)}${left <= 0 ? "｜⚠ 已約滿" : ""}`;
     }
 
     function renderPicker() {
@@ -206,7 +206,7 @@
             }
             const rep = parseInt(document.getElementById("repeat").value, 10);
             const body = { coach_id: me.id, contract_id: chosen.contract_id, slot_date: date, slot_start_time: time, area: chosen.course_type, repeat_weeks: rep };
-            const r = await apiFetch("/api/liff/bookings", DEV_LINE_USER_ID, { method: "POST", body: JSON.stringify(body) });
+            const r = await apiPostAsk("/api/liff/bookings", DEV_LINE_USER_ID, body);
             if (!r) return;
             const made = r.created ? r.created.length : 1;
             const bad = r.conflicts || [];

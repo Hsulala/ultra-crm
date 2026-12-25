@@ -8,7 +8,7 @@ import { compare, migrationsSql, toStatements } from '../scripts/import-backup.m
 import { wrap } from '../src/lib/db.js';
 import { runImport } from '../src/services/legacy.js';
 import { ntd, fmt0 } from '../src/lib/money.js';
-import { normalizeInstant, monthWeeks } from '../src/lib/time.js';
+import { normalizeInstant, monthWeeks, setClock } from '../src/lib/time.js';
 
 const READ = 'r'.repeat(40);
 const WRITE = 'w'.repeat(40);
@@ -50,7 +50,9 @@ test('舊密碼（passlib bcrypt）可以登入；密碼錯 401；停用的帳�
   assert.equal(denied.location, '/admin/login?denied=1');
 });
 
-test('皮拉提斯名額：同時段最多 4 個名額，1對2 佔 2 個；同教練同時段不能重複', async () => {
+test('皮拉提斯名額：同時段最多 4 個名額，1對2 佔 2 個；同教練同時段不能重複', async (t) => {
+  setClock(() => Date.parse('2026-10-24T02:00:00Z'));
+  t.after(() => setClock(null));
   const { call, sql } = setup();
   sql.exec("INSERT INTO members (member_no, name, role) VALUES ('C2', 'YOKO', 'coach'), ('C3', 'DK', 'coach'), ('C4', 'MUMU', 'coach')");
   await call('POST', '/admin/login', { form: { username: 'owner', password: 'legacy-pass-1' } });
@@ -150,7 +152,9 @@ test('小工具：金額顯示、時間格式、月曆', () => {
   assert.equal(weeks.at(-1)[6], '2026-11-01');
 });
 
-test('會籍營收自動延長／新建會員；體驗課佔時段與名額並記營收；刪除營收與會員', async () => {
+test('會籍營收自動延長／新建會員；體驗課佔時段與名額並記營收；刪除營收與會員', async (ctx) => {
+  setClock(() => Date.parse('2026-10-24T02:00:00Z'));
+  ctx.after(() => setClock(null));
   const { call, sql } = setup();
   await call('POST', '/admin/login', { form: { username: 'owner', password: 'legacy-pass-1' } });
   const rev = (json) => call('POST', '/admin/revenue', { json: { entry_date: '2026-10-23', item_category: 'membership', payment_method: '現金', ...json } });

@@ -63,7 +63,7 @@
         const res = await fetch("/admin/me/password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ current_password: current, new_password: next }) });
         if (res.ok) {
             ["pw-current", "pw-new", "pw-new2"].forEach((id) => { document.getElementById(id).value = ""; });
-            show("success", "密碼已更新，下次登入請用新密碼");
+            show("success", "密碼已更新。其他裝置要用新密碼重新登入");
         } else {
             const b = await res.json().catch(() => ({}));
             show("error", typeof b.detail === "string" ? b.detail : "更新失敗");

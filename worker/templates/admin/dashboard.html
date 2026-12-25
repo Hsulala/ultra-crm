@@ -42,23 +42,27 @@
 {% endif %}
 
 {% macro si(path) %}<svg viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px;margin-right:6px;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="{{ path }}"/></svg>{% endmacro %}
-<div class="stat-grid">
+<div class="stat-grid"{% if not revenue %} style="grid-template-columns:minmax(0, 240px);"{% endif %}>
+    {% if revenue %}
     <div class="stat-card">
         <div class="label">{{ si("M2 6h20v12H2z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z") }}今日營收</div>
-        <div class="value">${{ (today_revenue)|fmt0 }}</div>
+        <div class="value">${{ (revenue.today)|fmt0 }}</div>
     </div>
     <div class="stat-card">
         <div class="label">{{ si("M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2 M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4") }}今日現金收款</div>
-        <div class="value">${{ (today_cash_sales)|fmt0 }}</div>
+        <div class="value">${{ (revenue.today_cash)|fmt0 }}</div>
     </div>
+    {% endif %}
     <div class="stat-card">
         <div class="label">{{ si("M8 2v4 M16 2v4 M3 6h18v15H3z M3 10h18 M9 16l2 2 4-4") }}今日約課（堂）</div>
         <div class="value">{{ today_booking_count }}</div>
     </div>
+    {% if revenue %}
     <div class="stat-card">
         <div class="label">{{ si("M22 7l-8.5 8.5-5-5L2 17 M16 7h6v6") }}本月營收</div>
-        <div class="value">${{ (month_revenue)|fmt0 }}</div>
+        <div class="value">${{ (revenue.month)|fmt0 }}</div>
     </div>
+    {% endif %}
 </div>
 
 {% if can_work %}
@@ -134,7 +138,7 @@
                 {% for booking in col.cells[h] %}
                 <div class="grid-booking{% if booking.kind == 'trial' %} grid-trial{% endif %}{% if booking.status == 'completed' %} grid-done{% elif booking.status == 'no_show' %} grid-absent{% endif %}">
                     {% if booking.status == 'completed' %}✓ {% elif booking.status == 'no_show' %}未到 {% endif %}{{ booking.label }}
-                    {% if booking.status != 'completed' %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
+                    {% if booking.status != 'completed' and (can_cancel_all or (booking.kind == 'booking' and my_coach_id and col.coach_id == my_coach_id)) %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
                 </div>
                 {% endfor %}
                 {% if col.cells[h]|length == 0 %}
@@ -147,7 +151,7 @@
                 {% for booking in col.cells[h] %}
                 <div class="grid-booking">
                     {{ booking.label }}
-                    <span class="grid-cancel" onclick="cancelVenueBooking({{ booking.booking_id }})">×</span>
+                    {% if can_cancel_all %}<span class="grid-cancel" onclick="cancelVenueBooking({{ booking.booking_id }})">×</span>{% endif %}
                 </div>
                 {% endfor %}
                 {% if col.cells[h]|length == 0 %}
@@ -159,7 +163,7 @@
                 {% for booking in pilates_cells[h] %}
                 <div class="grid-booking{% if booking.kind == 'trial' %} grid-trial{% endif %}{% if booking.status == 'completed' %} grid-done{% elif booking.status == 'no_show' %} grid-absent{% endif %}">
                     {% if booking.status == 'completed' %}✓ {% elif booking.status == 'no_show' %}未到 {% endif %}{{ booking.label }}
-                    {% if booking.status != 'completed' %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
+                    {% if booking.status != 'completed' and (can_cancel_all or (booking.kind == 'booking' and my_coach_id and booking.coach_id == my_coach_id)) %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
                 </div>
                 {% endfor %}
                 <button class="grid-add-btn" onclick="showPilatesAddForm('{{ h|hh }}:00:00', this)">＋</button>
@@ -246,6 +250,19 @@
     const VENUE_COACH_OPTIONS = {{ venue_coach_options_json | safe }};
     const PILATES_CONTRACT_OPTIONS = {{ pilates_contract_options_json | safe }};
 
+    // 伺服器要再確認一次時（補登過去的日期、約超過剩餘堂數）會回 409：問過之後帶著同名參數重送。回傳錯誤訊息，成功或使用者按取消回 null
+    async function sendBooking(url, payload) {
+        const failed = "約課失敗";
+        for (;;) {
+            const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+            if (res.ok) { location.reload(); return null; }
+            const detail = (await res.json().catch(() => ({}))).detail;
+            if (res.status !== 409 || !detail || !detail.confirm || payload[detail.confirm]) return typeof detail === "string" ? detail : failed;
+            if (!confirm(detail.message)) return null;
+            payload[detail.confirm] = true;
+        }
+    }
+
     function showAddForm(coachId, hourStr, btn) {
         const options = CONTRACT_OPTIONS[coachId] || [];
         const select = document.createElement("select");
@@ -253,29 +270,16 @@
         select.style.width = "100%";
         select.innerHTML = '<option value="">選合約約課...</option><option value="trial">＋ 體驗課（不用合約）</option>' +
             options.map(o => `<option value="${o.contract_id}">${o.label}</option>`).join("");
-        select.onchange = () => select.value === "trial" ? openTrial("strength", coachId, hourStr, select) : addBooking(coachId, select.value, hourStr);
+        select.onchange = () => select.value === "trial" ? openTrial("strength", coachId, hourStr, select) : addBooking(select, { coach_id: Number(coachId), contract_id: Number(select.value), slot_date: TARGET_DATE, slot_start_time: hourStr });
         btn.replaceWith(select);
         select.focus();
     }
 
-    async function addBooking(coachId, contractId, hourStr) {
-        if (!contractId) return;
-        const res = await fetch("/admin/bookings", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                coach_id: Number(coachId),
-                contract_id: Number(contractId),
-                slot_date: TARGET_DATE,
-                slot_start_time: hourStr,
-            }),
-        });
-        if (res.ok) {
-            location.reload();
-        } else {
-            const body = await res.json().catch(() => ({}));
-            alert(body.detail || "約課失敗");
-        }
+    async function addBooking(select, payload) {
+        if (!select.value) return;
+        const error = await sendBooking("/admin/bookings", payload);
+        if (error) alert(error);
+        select.value = "";
     }
 
     async function cancelBooking(bookingId) {
@@ -284,7 +288,8 @@
         if (res.ok) {
             location.reload();
         } else {
-            alert("取消失敗");
+            const body = await res.json().catch(() => ({}));
+            alert(typeof body.detail === "string" ? body.detail : "取消失敗");
         }
     }
 
@@ -321,25 +326,16 @@
             alert("請選教練");
             return;
         }
-        const res = await fetch("/admin/venue-bookings", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                venue_coach_id: Number(venueCoachId),
-                customer_name: customerName,
-                party_size: partySize,
-                area: "strength",
-                slot_date: TARGET_DATE,
-                slot_start_time: hourStr,
-                slot_number: Number(slotNumber),
-            }),
+        const error = await sendBooking("/admin/venue-bookings", {
+            venue_coach_id: Number(venueCoachId),
+            customer_name: customerName,
+            party_size: partySize,
+            area: "strength",
+            slot_date: TARGET_DATE,
+            slot_start_time: hourStr,
+            slot_number: Number(slotNumber),
         });
-        if (res.ok) {
-            location.reload();
-        } else {
-            const body = await res.json().catch(() => ({}));
-            alert(body.detail || "約課失敗");
-        }
+        if (error) alert(error);
     }
 
     async function cancelVenueBooking(bookingId) {
@@ -358,28 +354,9 @@
         select.style.width = "100%";
         select.innerHTML = '<option value="">選合約約課...</option><option value="trial">＋ 體驗課（不用合約）</option>' +
             PILATES_CONTRACT_OPTIONS.map(o => `<option value="${o.contract_id}">${o.label}</option>`).join("");
-        select.onchange = () => select.value === "trial" ? openTrial("pilates", null, hourStr, select) : addPilatesBooking(select.value, hourStr);
+        select.onchange = () => select.value === "trial" ? openTrial("pilates", null, hourStr, select) : addBooking(select, { contract_id: Number(select.value), slot_date: TARGET_DATE, slot_start_time: hourStr });
         btn.replaceWith(select);
         select.focus();
-    }
-
-    async function addPilatesBooking(contractId, hourStr) {
-        if (!contractId) return;
-        const res = await fetch("/admin/bookings", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                contract_id: Number(contractId),
-                slot_date: TARGET_DATE,
-                slot_start_time: hourStr,
-            }),
-        });
-        if (res.ok) {
-            location.reload();
-        } else {
-            const body = await res.json().catch(() => ({}));
-            alert(body.detail || "約課失敗");
-        }
     }
 
     // ---- 體驗課 ----
@@ -407,18 +384,13 @@
         const name = document.getElementById("trial-name").value.trim();
         const msg = document.getElementById("trial-msg");
         if (!name) { msg.textContent = "請填體驗者姓名"; return; }
-        const res = await fetch("/admin/trial-bookings", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                coach_id: Number(document.getElementById("trial-coach").value), area: trialCtx.area,
-                slot_date: TARGET_DATE, slot_start_time: trialCtx.hourStr, customer_name: name,
-                customer_phone: document.getElementById("trial-phone").value.trim() || null,
-                payment_method: document.getElementById("trial-pay").value,
-                fee: Number(document.getElementById("trial-fee").value || 0),
-            }),
-        });
-        if (res.ok) location.reload();
-        else { const b = await res.json().catch(() => ({})); msg.textContent = typeof b.detail === "string" ? b.detail : "預約失敗"; }
+        msg.textContent = await sendBooking("/admin/trial-bookings", {
+            coach_id: Number(document.getElementById("trial-coach").value), area: trialCtx.area,
+            slot_date: TARGET_DATE, slot_start_time: trialCtx.hourStr, customer_name: name,
+            customer_phone: document.getElementById("trial-phone").value.trim() || null,
+            payment_method: document.getElementById("trial-pay").value,
+            fee: Number(document.getElementById("trial-fee").value || 0),
+        }) || "";
     }
     async function cancelTrial(id) {
         if (!confirm("確定取消這堂體驗課？體驗費營收會一起刪除。")) return;

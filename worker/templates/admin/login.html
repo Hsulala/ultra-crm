@@ -40,6 +40,7 @@
     <div class="card">
         <div class="brand"><h1>Ultra<i>.</i></h1><p>後台管理</p></div>
         {% if denied %}<p class="error">此帳號已被停用，請聯絡店長。</p>{% endif %}
+        {% if changed and not error %}<p class="error">密碼已經更改過，請用新密碼重新登入。</p>{% endif %}
         {% if line_pending %}
         <div class="pending">
             <b>已通過 LINE 驗證{% if line_pending.name %}：{{ line_pending.name }}{% endif %}</b>

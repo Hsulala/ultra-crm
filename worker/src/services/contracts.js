@@ -36,8 +36,9 @@ export async function membersForContracts(db, ids) {
   return map;
 }
 
+/** 教練可以約課的合約：進行中＋FREE（贈送的堂數） */
 export const activeContractsForCoach = (db, coachId) =>
-  db.all("SELECT * FROM contracts WHERE coach_id = ? AND status = 'active' ORDER BY id", coachId);
+  db.all("SELECT * FROM contracts WHERE coach_id = ? AND status IN ('active', 'free') ORDER BY id", coachId);
 
 export const activePilatesContracts = (db) =>
   db.all("SELECT * FROM contracts WHERE course_type = 'pilates' AND status = 'active' ORDER BY id");

@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { HttpError } from './http.js';
 import { clearSession, readSession } from './session.js';
+import { parseInstant } from './time.js';
 
 // ---- 密碼（passlib bcrypt 的 $2b$ 雜湊，舊帳號密碼照樣能登入）----
 export const hashPassword = (password) => bcrypt.hash(password, 12);
@@ -11,7 +12,7 @@ export const verifyPassword = (password, hash) => {
 };
 
 // ---- 後台帳號 ----
-/** 要求已登入、帳號仍啟用（每次都重新查資料庫，停用立刻生效） */
+/** 要求已登入、帳號仍啟用、登入之後沒改過密碼（每次都重新查資料庫，停用和改密碼立刻生效） */
 export async function currentAdmin(c) {
   if (c.get('admin')) return c.get('admin');
   const session = await readSession(c, c.env.SESSION_SECRET_KEY);
@@ -21,6 +22,10 @@ export async function currentAdmin(c) {
   if (!user || !user.is_active) {
     clearSession(c);
     throw new HttpError(303, 'See Other', { location: '/admin/login?denied=1' });
+  }
+  if (user.password_changed_at && session.issued_at < parseInstant(user.password_changed_at)) {
+    clearSession(c);
+    throw new HttpError(303, 'See Other', { location: '/admin/login?changed=1' });
   }
   c.set('admin', user);
   return user;
