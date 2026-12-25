@@ -17,7 +17,7 @@ const VENUE_SLOT_NUMBERS = [1, 2, 3];
 /** 過去的日期：past = 'block' 不能約、'ask' 要再確認（後台補登）、'allow' 已確認。今天稍早的時段可以約（上完課才補約，好簽到扣堂） */
 export function checkPast(slotDate, past = 'block') {
   if (past === 'allow' || slotDate >= taipeiToday()) return;
-  if (past === 'ask') throw new NeedsConfirm('allow_past', `${slotDate} 已經過去了，確定要補登嗎？`);
+  if (past === 'ask') throw new NeedsConfirm('allow_past', `${slotDate} 已經過去了，確定要補登嗎？補登不會自動扣堂，已上堂數要到合約頁改。`);
   throw new BookingError('不能約已經過去的日期');
 }
 
