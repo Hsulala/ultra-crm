@@ -39,7 +39,7 @@
 
 <div class="panel">
     <h2>今日班次（{{ today }}）</h2>
-    <table>
+    <table class="stack compact">
         <tr>
             <th>班次</th><th>狀態</th><th>結帳人</th><th>結帳時間</th>
             {% if is_manager %}<th>結果</th>{% endif %}
@@ -157,7 +157,7 @@
 
     <h2>今日異動</h2>
     {% if today_movements %}
-    <table>
+    <table class="stack compact">
         <tr><th>時間</th><th>類型</th><th>金額</th><th>對象</th><th>用途</th><th>登記人</th><th>狀態</th></tr>
         {% for m in today_movements %}
         <tr {% if m.voided_at %}style="color:#aaa; text-decoration:line-through;"{% endif %}>
@@ -203,7 +203,7 @@
         「結帳後帳目有異動」代表結帳之後，那段時間的現金帳被動過（例如異動被作廢），請點進去看明細。
     </div>
     {% if overview and overview.days %}
-    <table>
+    <table class="stack">
         <tr><th>日期</th>{% for shift in SHIFT_ORDER %}<th>{{ SHIFT_LABELS[shift] }}</th>{% endfor %}</tr>
         {% for day in overview.days %}
         <tr>

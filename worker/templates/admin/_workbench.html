@@ -1,0 +1,47 @@
+{# 收款表單、現金結帳狀態、今日收款（總覽、收款頁共用）。資料來自 routes/admin.js 的 workbenchData #}
+{% include "admin/_revenue_entry.html" %}
+
+<div class="wb-grid">
+    <div>
+        <div class="wb-title">現金結帳狀態</div>
+        <div class="wb-shifts">
+            {% for shift in SHIFT_ORDER %}
+            {% set c = shift_status[shift] %}
+            <div class="wb-shift {% if c %}done{% elif shift == current_shift %}now{% endif %}">
+                <div class="n">{{ SHIFT_LABELS[shift] }}</div>
+                <div class="s">{% if c %}<span class="pill ok">已結帳</span>{% elif shift == current_shift %}▸ 目前班次，尚未結帳{% else %}<span class="pill idle">尚未結帳</span>{% endif %}</div>
+            </div>
+            {% endfor %}
+        </div>
+        <a href="/admin/cash/page" class="wb-link">前往現金對帳 ›</a>
+    </div>
+    <div>
+        <div class="wb-title">今日收款（共 {{ today_entry_count }} 筆{% if today_entry_count > today_entries|length %}，顯示最新 {{ today_entries|length }} 筆{% endif %}）</div>
+        {% if today_entries %}
+        <table class="wb-table">
+            {% for e in today_entries %}
+            <tr><td>{{ e.item_name }}{% if e.payment_kind and e.payment_kind != 'full' %} <span class="wb-cat">{{ {'deposit': '訂金', 'balance': '尾款', 'installment': '分期'}[e.payment_kind] }}</span>{% endif %}<span class="wb-cat">{{ category_labels.get(e.item_category, e.item_category) }}</span></td><td class="r">${{ (e.amount)|fmt0 }}</td><td class="r">{{ e.payment_method }}{% if e.remittance_last5 %}（末五碼 {{ e.remittance_last5 }}）{% endif %}</td></tr>
+            {% endfor %}
+        </table>
+        {% else %}
+        <div class="empty" style="padding:10px 0;">今天還沒有收款紀錄</div>
+        {% endif %}
+        {% if current_user.role in ["manager", "super_admin"] %}<a href="/admin/revenue/page" class="wb-link">看完整營收報表 ›</a>{% endif %}
+    </div>
+</div>
+
+<style>
+    .wb-grid { display:grid; grid-template-columns: 1fr 1.4fr; gap:24px; margin-top:12px; padding-top:18px; border-top:2.5px solid var(--ink); }
+    .wb-title { font-size:14px; font-weight:800; margin-bottom:8px; }
+    .wb-shifts { display:flex; flex-direction:column; gap:8px; margin-bottom:10px; }
+    .wb-shift { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:7px 14px; background:var(--soft); border:2px solid var(--rule); border-radius:12px; font-size:14px; }
+    .wb-shift.done { border-color:var(--ok); background:var(--ok-bg); }
+    .wb-shift.now { border-color:var(--ink); background:var(--accent-soft); font-weight:700; box-shadow:3px 3px 0 var(--ink); }
+    .wb-shift .s { color:var(--muted); font-size:13px; }
+    .wb-link { font-size:14px; font-weight:800; color:var(--ink); text-decoration:underline; text-decoration-color:var(--accent); text-decoration-thickness:2px; text-underline-offset:4px; }
+    .wb-link:hover { background:var(--accent-soft); }
+    table.wb-table td { padding:6px 4px; font-size:14px; }
+    table.wb-table td.r { text-align:right; white-space:nowrap; }
+    .wb-cat { font-size:12px; font-weight:700; color:#b85a12; background:var(--accent-soft); border:1.5px solid var(--ink); border-radius:999px; padding:0 8px; margin-left:8px; }
+    @media (max-width: 768px) { .wb-grid { grid-template-columns: 1fr; } }
+</style>

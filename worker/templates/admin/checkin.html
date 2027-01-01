@@ -66,7 +66,7 @@
 <div class="panel">
     <div class="panel-head"><h2>今天進館（{{ today_rows|length }} 筆）</h2></div>
     {% if today_rows %}
-    <table>
+    <table class="stack compact">
         <tr><th>時間</th><th>會員</th><th>編號</th><th>方式</th><th>會籍</th>{% if can_delete %}<th></th>{% endif %}</tr>
         {% for r in today_rows %}
         <tr>
@@ -97,7 +97,7 @@
     </div>
     <p class="hint">只列會籍還有效的會員，方便主動關心或提醒續約。{% if since %}到訪紀錄從 {{ since }} 開始累積，在這之前來過的不會有紀錄。{% else %}還沒有任何進館紀錄，之後掃碼就會開始累積。{% endif %}</p>
     {% if lapsed %}
-    <table>
+    <table class="stack compact">
         <tr><th>會員</th><th>編號</th><th>上次來訪</th><th>會籍到期</th><th></th></tr>
         {% for m in lapsed %}
         <tr>

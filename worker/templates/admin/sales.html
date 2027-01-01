@@ -1,0 +1,10 @@
+{% extends "admin/base.html" %}
+{% block title %}收款 - Ultra Fitness 後台{% endblock %}
+{% block content %}
+<h1 class="page-title">收款</h1>
+<p class="page-hint">賣課程、會籍、飲料或其他商品都在這裡登記。買新課程請先到<a href="/admin/contracts/page">合約</a>建立合約，再回來收款。</p>
+<div class="panel">
+    <h2>新增收款（{{ today }}）</h2>
+    {% include "admin/_workbench.html" %}
+</div>
+{% endblock %}

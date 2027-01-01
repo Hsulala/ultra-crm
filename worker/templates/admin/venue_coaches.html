@@ -27,7 +27,7 @@
 <div class="panel">
     <h2>場租教練清單（共 {{ coaches|length }} 位）</h2>
     {% if coaches %}
-    <table>
+    <table class="stack">
         <tr><th>姓名</th><th>電話</th><th>LINE 綁定</th><th>狀態</th><th>操作</th></tr>
         {% for c in coaches %}
         <tr id="row-{{ c.id }}">

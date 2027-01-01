@@ -61,7 +61,7 @@
     <h2>待核對的 LINE 登記（{{ pending | length }}）</h2>
     <p class="hint">這些人用 LINE 自己登記了姓名與手機（還不是會員，只能看自己的體驗課預約）。請確認是本人後選擇對應的會員並按「連結」，LINE 選單就會換成他的身分版；不是店內會員的請按「略過」。</p>
     <p><button class="primary" onclick="linkSuggested()">一次連結「姓名或編號明確對到唯一一位」的人</button></p>
-    <table>
+    <table class="stack">
         <thead><tr><th>LINE</th><th>登記姓名</th><th>手機</th><th>填的編號</th><th>登記時間</th><th>連到會員</th><th></th></tr></thead>
         <tbody>
         {% for p in pending %}

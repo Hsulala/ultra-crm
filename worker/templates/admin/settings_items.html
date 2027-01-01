@@ -48,7 +48,7 @@
         </div>
     </div>
     {% if items %}
-    <table>
+    <table class="stack">
         <tr><th>分類</th><th>品項名稱</th><th>單價</th><th>操作</th></tr>
         {% for item in items %}
         <tr id="row-{{ item.id }}" data-category="{{ item.item_category }}">

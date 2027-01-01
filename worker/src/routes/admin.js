@@ -18,6 +18,7 @@ import {
 } from '../services/people.js';
 import { CATEGORY_LABELS, CONTRACT_LABEL_SQL, PAYMENT_KIND_LABELS, applyMembershipPurchase, contractBalances, membershipMonths, coachClassCounts, createRevenueEntry, dailySummary, monthlyEntries, monthlySummary, paymentMethodSuggestions, revenueOut } from '../services/revenue.js';
 import * as cash from '../services/cash.js';
+import { canAccessMember } from '../services/inbody.js';
 import { runImport } from '../services/legacy.js';
 import { dismissProfile, linkAllSuggested, linkProfileToMember, pendingWithSuggestions } from '../services/profiles.js';
 import { LEAVE_REASONS, createLeave, currentLeaves, daysBetween, deleteLeave, endLeave } from '../services/leaves.js';
@@ -26,6 +27,18 @@ import { MEMBER_KIND_SQL, releaseMenu } from '../services/people.js';
 
 const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%f000Z','now')";
 export const admin = new Hono();
+
+// 櫃檯工作：會員、合約、收款、現金對帳、排班（看）、場租教練。教練也會輪櫃檯，所以跟櫃檯帳號一樣能用；
+// 例外是取消預約（教練只能取消自己的課）、登記會籍請假、別人學員的 InBody。營收報表、設定是店長以上，帳號管理只有超級管理者。
+const FRONT_DESK = ['manager', 'front_desk', 'coach'];
+const LEAVE_ROLES = ['manager', 'front_desk'];
+// 教練帳號只能取消自己的課／體驗課（跟 LINE 上一樣）
+const assertOwnClass = (user, row) => {
+  if (user.role !== 'coach') return;
+  if (!row) fail(404, '找不到這筆預約');
+  if (user.linked_member_id == null) fail(403, '這個帳號還沒設定是哪位教練，請店長或櫃台取消');
+  if (row.coach_id !== user.linked_member_id) fail(403, '只能取消自己的課，別人的課請找店長或櫃台');
+};
 
 // 品項價格在頁面 JSON 裡是 Python float（1500.0）
 const itemsJson = async (db) => {
@@ -124,6 +137,24 @@ admin.post('/me/line/unbind', async (c) => {
   return c.json({ status: 'ok' });
 });
 
+// ---------- 收款 ----------
+// 收款表單＋現金結帳狀態＋今日收款：總覽的「今日工作台」和教練的「收款」頁共用
+async function workbenchData(db, today, limit) {
+  const [entries, itemsJs, payments, shiftStatus] = await Promise.all([
+    db.all('SELECT * FROM revenue_details WHERE entry_date = ? ORDER BY id DESC', today), itemsJson(db), paymentMethodSuggestions(db), cash.dayStatus(db, today),
+  ]);
+  return {
+    today, items_by_category_json: itemsJs, payment_method_suggestions: payments,
+    today_entries: entries.slice(0, limit), today_entry_count: entries.length,
+    category_labels: CATEGORY_LABELS, shift_status: shiftStatus, current_shift: cash.currentShift(),
+  };
+}
+// 教練的總覽以課表為主，收款放在獨立一頁（手機下方分頁列直接點）
+admin.get('/sales/page', async (c) => {
+  const user = await requireRole(c, ...FRONT_DESK);
+  return render(c, 'admin/sales.html', { current_user: user, active: 'sales', ...await workbenchData(c.get('db'), taipeiToday(), 50) });
+});
+
 // ---------- 總覽 ----------
 export async function dashboard(c) {
   const user = await currentAdmin(c);
@@ -133,11 +164,12 @@ export async function dashboard(c) {
   if (d !== undefined && d !== '' && !isDate(d)) fail(500, 'Internal Server Error');
   const target = d ? d : today;
   const p = taipeiParts(nowMs());
+  // 教練的收款在「收款」頁，總覽不放工作台
   const canWork = ['manager', 'front_desk', 'super_admin'].includes(user.role);
   // 營收金額跟營收報表同一個規則，只有店長以上看得到（櫃台結帳前也不該先知道應有現金，見現金對帳頁）
   const seesRevenue = ['manager', 'super_admin'].includes(user.role);
   // 彼此無關的查詢同時送出
-  const [daily, monthly, courseCount, venueCount, cashCents, grid, venueRows, entries, itemsJs, payments, shiftStatus, visitorCount] = await Promise.all([
+  const [daily, monthly, courseCount, venueCount, cashCents, grid, venueRows, bench, visitorCount] = await Promise.all([
     seesRevenue ? dailySummary(db, today) : null,
     seesRevenue ? monthlySummary(db, p.year, p.month) : null,
     db.value("SELECT count(*) FROM bookings WHERE slot_date = ? AND status <> 'cancelled'", today),
@@ -145,10 +177,7 @@ export async function dashboard(c) {
     seesRevenue ? db.value(`SELECT coalesce(CAST(round(sum(amount * 100)) AS INTEGER), 0) FROM revenue_details WHERE entry_date = ? AND ${cash.IS_CASH_SQL}`, today) : null,
     buildDayGrid(db, target),
     db.all('SELECT id, name FROM venue_rental_coaches WHERE is_active = 1 ORDER BY name, id'),
-    canWork ? db.all('SELECT * FROM revenue_details WHERE entry_date = ? ORDER BY id DESC', today) : null,
-    canWork ? itemsJson(db) : null,
-    canWork ? paymentMethodSuggestions(db) : null,
-    canWork ? cash.dayStatus(db, today) : null,
+    canWork ? workbenchData(db, today, 8) : null,
     db.value('SELECT count(DISTINCT member_id) FROM checkins WHERE visit_date = ?', today),
   ]);
   const todayBookings = Number(courseCount) + Number(venueCount);
@@ -161,18 +190,8 @@ export async function dashboard(c) {
   } : null;
   const contractOptions = Object.fromEntries(grid.columns.map((col) => [String(col.coach_id), col.contract_options]));
   const venueOptions = venueRows.map((v) => ({ id: v.id, name: v.name }));
-  const workbench = canWork ? {
-    today,
-    items_by_category_json: itemsJs,
-    payment_method_suggestions: payments,
-    today_entries: entries.slice(0, 8),
-    today_entry_count: entries.length,
-    category_labels: CATEGORY_LABELS,
-    shift_status: shiftStatus,
-    current_shift: cash.currentShift(),
-  } : {};
   return render(c, 'admin/dashboard.html', {
-    current_user: user, active: 'dashboard', can_work: canWork, ...workbench, today_card: todayCard,
+    current_user: user, active: 'dashboard', can_work: canWork, ...bench, today_card: todayCard,
     revenue: seesRevenue ? { today: daily.total, month: monthly.total, today_cash: Number(cashCents) / 100 } : null, today_booking_count: todayBookings,
     can_cancel_all: canWork, my_coach_id: user.role === 'coach' ? user.linked_member_id : null,
     target_date: target, prev_date: addDays(target, -1), next_date: addDays(target, 1), is_today: target === today,
@@ -267,24 +286,22 @@ admin.post('/bookings/:id/cancel', async (c) => {
   const user = await currentAdmin(c);
   const db = c.get('db');
   const id = pathId(c, 'id');
-  if (user.role === 'coach') {
-    const b = await db.first('SELECT coach_id FROM bookings WHERE id = ?', id);
-    if (!b) fail(404, '找不到這筆預約');
-    if (user.linked_member_id == null) fail(403, '這個帳號還沒設定是哪位教練，請店長或櫃台取消');
-    if (b.coach_id !== user.linked_member_id) fail(403, '只能取消自己的課，別人的課請找店長或櫃台');
-  }
+  assertOwnClass(user, await db.first('SELECT coach_id FROM bookings WHERE id = ?', id));
   return c.json(bookingOut(await cancelBooking(db, id)));
 });
 // 體驗課：不需要合約，同時記一筆體驗費營收
 admin.post('/trial-bookings', async (c) => {
-  const user = await requireRole(c, 'manager', 'front_desk');
+  const user = await requireRole(c, ...FRONT_DESK);
   const p = parseBody(await readJson(c), { coach_id: 'int', area: 'str', slot_date: 'date', slot_start_time: 'time', customer_name: 'str', customer_phone: 'str?', payment_method: 'str?', fee: 'float?', allow_past: ['bool', false] });
   const t = await createTrialBooking(c.get('db'), { ...p, admin_id: user.id, past: pastRule(p) });
   return c.json({ status: 'success', id: t.id });
 });
 admin.post('/trial-bookings/:id/cancel', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
-  return c.json({ status: 'success', ...(await cancelTrialBooking(c.get('db'), pathId(c, 'id'))) });
+  const user = await requireRole(c, ...FRONT_DESK);
+  const db = c.get('db');
+  const id = pathId(c, 'id');
+  assertOwnClass(user, await db.first('SELECT coach_id FROM trial_bookings WHERE id = ?', id));
+  return c.json({ status: 'success', ...(await cancelTrialBooking(db, id)) });
 });
 admin.post('/venue-bookings', async (c) => {
   await currentAdmin(c);
@@ -311,7 +328,7 @@ const phoneDigits = (s) => String(s ?? '').replace(/\D/g, '');
 const PHONE_SQL = "replace(replace(replace(replace(coalesce(m.phone, ''), '-', ''), ' ', ''), '(', ''), ')', '')";
 
 admin.get('/members/page', async (c) => {
-  const user = await requireRole(c, 'manager', 'front_desk');
+  const user = await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const today = taipeiToday();
   const q = (c.req.query('q') ?? '').trim() || null;
@@ -342,14 +359,17 @@ admin.get('/members/page', async (c) => {
 
 // 會員詳細頁：會籍、請假、合約剩餘堂數、接下來的課、到訪、InBody、付款，一頁看完
 admin.get('/members/:id/page', async (c) => {
-  const user = await requireRole(c, 'manager', 'front_desk');
+  const user = await requireRole(c, ...FRONT_DESK);
   const profile = await memberProfile(c.get('db'), pathId(c, 'id'));
   if (!profile) fail(404, '找不到會員');
-  return render(c, 'admin/member_detail.html', { current_user: user, active: 'members', ...profile, today: taipeiToday(), leave_reasons: LEAVE_REASONS, kind_labels: KIND_LABELS, category_labels: CATEGORY_LABELS });
+  // InBody 照原本的規則：教練只看得到自己學員的
+  const inbodyHidden = user.role === 'coach' && !(user.linked_member_id != null && await canAccessMember(c.get('db'), user, profile.member.id));
+  if (inbodyHidden) profile.inbody = [];
+  return render(c, 'admin/member_detail.html', { current_user: user, active: 'members', ...profile, inbody_hidden: inbodyHidden, can_leave: user.role !== 'coach', today: taipeiToday(), leave_reasons: LEAVE_REASONS, kind_labels: KIND_LABELS, category_labels: CATEGORY_LABELS });
 });
 // 修改基本資料：姓名、電話、備註、會員編號
 admin.post('/members/:id/profile', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const id = pathId(c, 'id');
   const p = parseBody(await readJson(c), { name: 'str', member_no: 'str?', phone: 'str?', note: 'str?' });
@@ -365,28 +385,29 @@ admin.post('/members/:id/profile', async (c) => {
 });
 
 // ---------- 會籍請假 ----------
+// 登記、刪除請假：店長和櫃檯；教練只能銷假
 admin.post('/members/:id/leaves', async (c) => {
-  const user = await requireRole(c, 'manager', 'front_desk');
+  const user = await requireRole(c, ...LEAVE_ROLES);
   const p = parseBody(await readJson(c), { start_date: 'date', end_date: 'date', reason: 'str', note: 'str?' });
   return c.json(await createLeave(c.get('db'), { memberId: pathId(c, 'id'), startDate: p.start_date, endDate: p.end_date, reason: p.reason, note: p.note?.trim() || null, adminId: user.id }));
 });
 // 銷假（提前回來）：return_date＝回來的第一天，預設今天。教練常幫忙顧櫃台，進館掃碼時也能按
 admin.post('/members/:id/leaves/:leaveId/end', async (c) => {
-  await requireRole(c, 'manager', 'front_desk', 'coach');
+  await requireRole(c, ...FRONT_DESK);
   const p = parseBody((await readJson(c)) ?? {}, { return_date: 'date?' });
   return c.json(await endLeave(c.get('db'), { memberId: pathId(c, 'id'), leaveId: pathId(c, 'leaveId'), returnDate: p.return_date ?? taipeiToday() }));
 });
 admin.post('/members/:id/leaves/:leaveId/delete', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...LEAVE_ROLES);
   return c.json(await deleteLeave(c.get('db'), { memberId: pathId(c, 'id'), leaveId: pathId(c, 'leaveId') }));
 });
 // 營收「客人姓名」建議清單（學員、會員；不含教練）
 admin.get('/members/names', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   return c.json(await c.get('db').all("SELECT name, member_no FROM members WHERE is_active = 1 AND (role IS NULL OR role = 'student') ORDER BY name"));
 });
 admin.post('/members', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const p = parseBody(await readJson(c), { member_no: 'str?', name: 'str', role: 'str', membership_start_date: 'date?', membership_active_until: 'date?', phone: 'str?', note: 'str?' });
   if (!['student', 'coach'].includes(p.role)) fail(400, 'role 必須是 student 或 coach');
@@ -397,7 +418,7 @@ admin.post('/members', async (c) => {
   return c.json(memberOut(m));
 });
 admin.post('/members/:id/membership', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const id = pathId(c, 'id');
   const p = parseBody(await readJson(c), { membership_start_date: 'date?', membership_active_until: 'date?' });
   const m = await c.get('db').first(`UPDATE members SET membership_start_date = ?, membership_active_until = ?, updated_at = ${NOW_SQL} WHERE id = ? RETURNING *`, p.membership_start_date, p.membership_active_until, id);
@@ -406,23 +427,23 @@ admin.post('/members/:id/membership', async (c) => {
 });
 // 待核對的 LINE 自助登記：櫃檯確認是本人後連到會員（等於替他綁定 LINE），或略過
 admin.post('/line-profiles/:id/link', async (c) => {
-  const user = await requireRole(c, 'manager', 'front_desk');
+  const user = await requireRole(c, ...FRONT_DESK);
   const p = parseBody(await readJson(c), { member_id: 'int' });
   const { member } = await linkProfileToMember(c.get('db'), c.env, { profileId: pathId(c, 'id'), memberId: p.member_id, by: { adminId: user.id } });
   return c.json({ status: 'success', name: member.name });
 });
 // 批次：姓名（或會員編號提示）明確對到唯一一位學員的，一次連結；同名、對不到的留給人工
 admin.post('/line-profiles/link-suggested', async (c) => {
-  const user = await requireRole(c, 'manager', 'front_desk');
+  const user = await requireRole(c, ...FRONT_DESK);
   return c.json({ status: 'success', ...await linkAllSuggested(c.get('db'), c.env, { adminId: user.id }) });
 });
 admin.post('/line-profiles/:id/dismiss', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   await dismissProfile(c.get('db'), pathId(c, 'id'));
   return c.json({ status: 'success' });
 });
 admin.post('/members/:id/binding-code', async (c) => {
-  const user = await requireRole(c, 'manager', 'front_desk');
+  const user = await requireRole(c, ...FRONT_DESK);
   const id = pathId(c, 'id');
   const db = c.get('db');
   if (!await db.first('SELECT id FROM members WHERE id = ?', id)) fail(404, '找不到會員');
@@ -431,7 +452,7 @@ admin.post('/members/:id/binding-code', async (c) => {
 
 // 解除 LINE 綁定：只清掉 LINE 帳號、選單退回通用版；身分（學員／教練）不變，之後可以再發綁定碼
 admin.post('/members/:id/unbind', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const m = await db.first('SELECT id, line_user_id FROM members WHERE id = ?', pathId(c, 'id'));
   if (!m) fail(404, '找不到會員');
@@ -444,7 +465,7 @@ admin.post('/members/:id/unbind', async (c) => {
 
 // 刪除會員：沒有任何合約、上課、預約、營收紀錄才真的刪；有紀錄就改成停用（歷史資料才對得上）
 admin.post('/members/:id/delete', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const m = await db.first('SELECT * FROM members WHERE id = ?', pathId(c, 'id'));
   if (!m) fail(404, '找不到會員');
@@ -467,7 +488,7 @@ admin.post('/members/:id/delete', async (c) => {
   return c.json({ status: 'deleted', message: `已刪除 ${m.name}` });
 });
 admin.post('/members/:id/activate', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const meta = await c.get('db').run(`UPDATE members SET is_active = 1, updated_at = ${NOW_SQL} WHERE id = ?`, pathId(c, 'id'));
   if (!meta.changes) fail(404, '找不到會員');
   return c.json({ status: 'success' });
@@ -477,7 +498,7 @@ admin.post('/members/:id/activate', async (c) => {
 const VIEW_LABELS = { open: '還有剩餘堂數', done: '已上完', refunded: '已退費', all: '全部' };
 
 admin.get('/contracts/page', async (c) => {
-  const user = await requireRole(c, 'manager', 'front_desk');
+  const user = await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   let view = c.req.query('view') ?? 'open';
   if (!(view in VIEW_LABELS)) view = 'open';
@@ -538,7 +559,7 @@ admin.get('/contracts/page', async (c) => {
 
 // 營收登記表單的「對應合約」選單：還沒上完或還有未收款的合約，附應收／已收
 admin.get('/contracts/options', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const rows = await db.all("SELECT c.id, c.contract_no, c.purchase_date FROM contracts c WHERE c.status = 'active' ORDER BY c.purchase_date DESC, c.id DESC LIMIT 400");
   const balances = await contractBalances(db, rows.map((r) => r.id));
@@ -547,7 +568,7 @@ admin.get('/contracts/options', async (c) => {
 });
 
 admin.post('/contracts', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const p = parseBody(await readJson(c), {
     coach_id: 'int?', venue_coach_id: 'int?', member_ids: ['intList', () => []], course_type: ['str', 'strength'], purchase_date: 'date', unit_price: 'float',
@@ -569,7 +590,7 @@ admin.post('/contracts', async (c) => {
 
 // 修改合約：教練、學員（1～2 位）、類型、日期、單價、堂數、已上堂數、狀態、備註
 admin.post('/contracts/:id', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const id = pathId(c, 'id');
   const old = await db.first('SELECT * FROM contracts WHERE id = ?', id);
@@ -601,7 +622,7 @@ admin.post('/contracts/:id', async (c) => {
 
 // 刪除合約：只有「沒上過課、沒有預約、沒有掛營收」的合約能刪（例如建錯的）；有紀錄的請改狀態或修改
 admin.post('/contracts/:id/delete', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const id = pathId(c, 'id');
   const k = await db.first('SELECT * FROM contracts WHERE id = ?', id);
@@ -623,7 +644,7 @@ const SHIFT_ORDER = ['morning', 'afternoon', 'evening'];
 const SHIFT_SHORT = { morning: '早', afternoon: '中', evening: '晚' };
 
 admin.get('/schedule/page', async (c) => {
-  const user = await requireRole(c, 'manager', 'front_desk');
+  const user = await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const today = taipeiToday();
   const year = queryParam(c, 'year', 'int', null) || Number(today.slice(0, 4));
@@ -692,7 +713,7 @@ admin.get('/day/print', async (c) => {
   });
 });
 admin.get('/schedule', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const year = queryParam(c, 'year', 'int'); const month = queryParam(c, 'month', 'int');
   if (year === null || month === null) fail(422, [['year', year], ['month', month]].filter(([, v]) => v === null).map(([k]) => ({ type: 'missing', loc: ['query', k], msg: 'Field required', input: null })));
   const [start, end] = monthBounds(year, month);
@@ -717,16 +738,16 @@ admin.post('/schedule/:id/remove', async (c) => {
 
 // ---------- 場租教練 ----------
 admin.get('/venue-coaches/page', async (c) => {
-  const user = await requireRole(c, 'manager', 'front_desk');
+  const user = await requireRole(c, ...FRONT_DESK);
   return render(c, 'admin/venue_coaches.html', { current_user: user, active: 'venue-coaches', coaches: await listVenueCoaches(c.get('db')) });
 });
 admin.post('/venue-coaches', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const p = parseBody(await readJson(c), { name: 'str', phone: 'str?' });
   return c.json(venueCoachOut(await c.get('db').first('INSERT INTO venue_rental_coaches (name, phone) VALUES (?, ?) RETURNING *', p.name.trim(), p.phone)));
 });
 admin.post('/venue-coaches/:id', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const id = pathId(c, 'id');
   const p = parseBody(await readJson(c), { name: 'str', phone: 'str?' });
   const v = await c.get('db').first(`UPDATE venue_rental_coaches SET name = ?, phone = ?, updated_at = ${NOW_SQL} WHERE id = ? RETURNING *`, p.name.trim(), p.phone, id);
@@ -735,14 +756,14 @@ admin.post('/venue-coaches/:id', async (c) => {
 });
 for (const [action, active] of [['deactivate', 0], ['activate', 1]]) {
   admin.post(`/venue-coaches/:id/${action}`, async (c) => {
-    await requireRole(c, 'manager', 'front_desk');
+    await requireRole(c, ...FRONT_DESK);
     const meta = await c.get('db').run(`UPDATE venue_rental_coaches SET is_active = ?, updated_at = ${NOW_SQL} WHERE id = ?`, active, pathId(c, 'id'));
     if (!meta.changes) fail(404, '找不到場租教練');
     return c.json({ status: 'success' });
   });
 }
 admin.post('/venue-coaches/:id/binding-code', async (c) => {
-  const user = await requireRole(c, 'manager', 'front_desk');
+  const user = await requireRole(c, ...FRONT_DESK);
   const id = pathId(c, 'id');
   const db = c.get('db');
   if (!await db.first('SELECT id FROM venue_rental_coaches WHERE id = ?', id)) fail(404, '找不到場租教練');
@@ -750,7 +771,7 @@ admin.post('/venue-coaches/:id/binding-code', async (c) => {
 });
 
 admin.post('/venue-coaches/:id/unbind', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const v = await db.first('SELECT id, line_user_id FROM venue_rental_coaches WHERE id = ?', pathId(c, 'id'));
   if (!v) fail(404, '找不到場租教練');
@@ -793,7 +814,7 @@ admin.get('/revenue/page', async (c) => {
 // 刪除營收：店長以上。現金收款的那天如果已經交班結帳，刪了會讓對帳對不上，所以擋下
 // 事後把收款掛到合約（先收款、後建合約的情況），或改掛／取消。只改歸屬，不動金額，所以不受日結限制。
 admin.post('/revenue/:id/contract', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const p = parseBody(await readJson(c), { contract_id: 'int?', payment_kind: 'str?' });
   const r = await db.first('SELECT * FROM revenue_details WHERE id = ?', pathId(c, 'id'));
@@ -806,7 +827,7 @@ admin.post('/revenue/:id/contract', async (c) => {
 
 // 合約頁「掛上收款」：還沒掛合約的收款（教練課／服務／自訂），這份合約學員名字對得上的排最前面
 admin.get('/contracts/:id/unlinked-revenue', async (c) => {
-  await requireRole(c, 'manager', 'front_desk');
+  await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const id = pathId(c, 'id');
   const names = ((await membersForContracts(db, [id])).get(id) ?? []).map((m) => m.name);
@@ -827,7 +848,7 @@ admin.post('/revenue/:id/delete', async (c) => {
   return c.json({ status: 'deleted' });
 });
 admin.post('/revenue', async (c) => {
-  const user = await requireRole(c, 'manager', 'front_desk');
+  const user = await requireRole(c, ...FRONT_DESK);
   const p = parseBody(await readJson(c), {
     entry_date: 'date', item_category: 'str', item_name: 'str', payment_method: 'str', amount: 'float',
     coach_id: 'int?', content: 'str?', contract_id: 'int?', remittance_last5: 'str?', customer_name: 'str?', payment_kind: ['str', 'full'],
@@ -906,11 +927,10 @@ admin.post('/settings/items/:id/deactivate', async (c) => {
 });
 
 // ---------- 現金對帳 ----------
-const OPERATOR = ['manager', 'front_desk'];
 const isManagerRole = (u) => ['manager', 'super_admin'].includes(u.role);
 
 admin.get('/cash/page', async (c) => {
-  const user = await requireRole(c, ...OPERATOR);
+  const user = await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const today = taipeiToday();
   const isManager = isManagerRole(user);
@@ -925,7 +945,7 @@ admin.get('/cash/page', async (c) => {
   });
 });
 admin.post('/cash/closings', async (c) => {
-  const user = await requireRole(c, ...OPERATOR);
+  const user = await requireRole(c, ...FRONT_DESK);
   const p = parseBody(await readJson(c), { business_date: 'date', shift: 'str', denominations: ['dict', () => ({})], collected_amount: ['float', 0], note: 'str?' });
   for (const [k, v] of Object.entries(p.denominations)) {
     if (!(typeof v === 'number' && Number.isInteger(v)) && !(typeof v === 'string' && /^\s*-?\d+\s*$/.test(v))) fail(422, [{ type: 'int_parsing', loc: ['body', 'denominations', k], msg: 'Input should be a valid integer' }]);
@@ -934,7 +954,7 @@ admin.post('/cash/closings', async (c) => {
   return c.json({ id: closing.id });
 });
 admin.get('/cash/closings/:id/page', async (c) => {
-  const user = await requireRole(c, ...OPERATOR);
+  const user = await requireRole(c, ...FRONT_DESK);
   const db = c.get('db');
   const closing = await db.first('SELECT * FROM cash_closings WHERE id = ?', pathId(c, 'id'));
   if (!closing) fail(404, '找不到這筆結帳');
@@ -949,7 +969,7 @@ admin.get('/cash/closings/:id/page', async (c) => {
   });
 });
 admin.post('/cash/closings/:id/note', async (c) => {
-  const user = await requireRole(c, ...OPERATOR);
+  const user = await requireRole(c, ...FRONT_DESK);
   const id = pathId(c, 'id');
   const p = parseBody(await readJson(c), { note: 'str' });
   await cash.setNote(c.get('db'), id, user, p.note);
@@ -970,7 +990,7 @@ admin.post('/cash/closings/:id/void', async (c) => {
   return c.json({ ok: true });
 });
 admin.post('/cash/movements', async (c) => {
-  const user = await requireRole(c, ...OPERATOR);
+  const user = await requireRole(c, ...FRONT_DESK);
   const p = parseBody(await readJson(c), { entry_date: 'date', movement_type: 'str', amount: 'float', counterparty: 'str?', description: 'str' });
   const m = await cash.createMovement(c.get('db'), { entryDate: p.entry_date, movementType: p.movement_type, amount: p.amount, counterparty: p.counterparty, description: p.description, enteredById: user.id });
   return c.json({ id: m.id });

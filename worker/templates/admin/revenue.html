@@ -34,7 +34,7 @@
 
     <div id="panel-today">
         {% if today_entries %}
-        <table>
+        <table class="stack compact">
             <tr><th>品項分類</th><th>品項名稱</th><th>姓名</th><th>金額</th><th>付款方式</th><th>合約</th>{% if current_user.role in ["manager", "super_admin"] %}<th></th>{% endif %}</tr>
             {% for e in today_entries %}
             <tr>
@@ -80,7 +80,7 @@
 
         <h2>{{ month_label }}收款明細（共 {{ month_entries|length }} 筆）</h2>
         {% if month_entries %}
-        <table>
+        <table class="stack compact">
             <tr><th>日期</th><th>品項分類</th><th>品項名稱</th><th>姓名</th><th>教練</th><th>金額</th><th>付款方式</th><th>合約</th>{% if current_user.role in ["manager", "super_admin"] %}<th></th>{% endif %}</tr>
             {% for e in month_entries %}
             <tr>

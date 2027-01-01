@@ -84,7 +84,7 @@ document.getElementById("cs-save").addEventListener("click", async () => {
 <div class="panel">
     <h2>最近上傳</h2>
     {% if records %}
-    <table>
+    <table class="stack compact">
         <tr><th>日期</th><th>學員</th><th>體重</th><th>骨骼肌</th><th>體脂率</th><th>照片</th><th></th></tr>
         {% for r in records %}
         <tr>
