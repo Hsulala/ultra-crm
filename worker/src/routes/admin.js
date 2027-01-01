@@ -22,6 +22,7 @@ import { canAccessMember } from '../services/inbody.js';
 import { runImport } from '../services/legacy.js';
 import { applyPlan, snapshot } from '../services/legacySync.js';
 import { addWeeklyClass, importWeekly, removeWeeklyClass, weeklyClasses } from '../services/weeklyClasses.js';
+import { importSchedule, removeScheduleClass } from '../services/scheduleClasses.js';
 import { dismissProfile, linkAllSuggested, linkProfileToMember, pendingWithSuggestions } from '../services/profiles.js';
 import { LEAVE_REASONS, createLeave, currentLeaves, daysBetween, deleteLeave, endLeave } from '../services/leaves.js';
 import { KIND_LABELS, memberProfile, renewalWatch } from '../services/memberProfile.js';
@@ -169,18 +170,22 @@ export async function dashboard(c) {
   // 營收金額跟營收報表同一個規則，只有店長以上看得到（櫃台結帳前也不該先知道應有現金，見現金對帳頁）
   const seesRevenue = ['manager', 'super_admin'].includes(user.role);
   // 彼此無關的查詢同時送出
-  const [daily, monthly, courseCount, venueCount, cashCents, grid, venueRows, bench, visitorCount] = await Promise.all([
+  const [daily, monthly, courseCount, venueCount, sheetCount, cashCents, grid, venueRows, bench, visitorCount] = await Promise.all([
     seesRevenue ? dailySummary(db, today) : null,
     seesRevenue ? monthlySummary(db, p.year, p.month) : null,
     db.value("SELECT count(*) FROM bookings WHERE slot_date = ? AND status <> 'cancelled'", today),
     db.value("SELECT count(*) FROM venue_bookings WHERE slot_date = ? AND status <> 'cancelled'", today),
+    // 班表匯入、系統裡沒有同一時段預約的課
+    db.value(`SELECT count(*) FROM schedule_classes s WHERE s.class_date = ?1
+      AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.coach_id = s.coach_id AND b.slot_date = ?1 AND b.status <> 'cancelled' AND CAST(substr(b.slot_start_time, 1, 2) AS INTEGER) = s.hour)
+      AND NOT EXISTS (SELECT 1 FROM venue_bookings v WHERE '場租' || v.slot_number = s.sheet AND v.slot_date = ?1 AND v.status = 'booked' AND CAST(substr(v.slot_start_time, 1, 2) AS INTEGER) = s.hour)`, today),
     seesRevenue ? db.value(`SELECT coalesce(CAST(round(sum(amount * 100)) AS INTEGER), 0) FROM revenue_details WHERE entry_date = ? AND ${cash.IS_CASH_SQL}`, today) : null,
     buildDayGrid(db, target),
     db.all('SELECT id, name FROM venue_rental_coaches WHERE is_active = 1 ORDER BY name, id'),
     workbenchData(db, today, 8),
     db.value('SELECT count(DISTINCT member_id) FROM checkins WHERE visit_date = ?', today),
   ]);
-  const todayBookings = Number(courseCount) + Number(venueCount);
+  const todayBookings = Number(courseCount) + Number(venueCount) + Number(sheetCount);
   // 「今天」卡片（只在看今天的時候顯示）：日期、問候、進館人數、接下來的課
   const todayCard = target === today ? {
     label: `${Number(today.slice(5, 7))}/${Number(today.slice(8, 10))}（${'日一二三四五六'[new Date(`${today}T00:00:00Z`).getUTCDay()]}）`,
@@ -478,6 +483,7 @@ admin.post('/members/:id/delete', async (c) => {
       OR EXISTS (SELECT 1 FROM schedules WHERE coach_id = ?1)
       OR EXISTS (SELECT 1 FROM coach_shift_patterns WHERE coach_id = ?1)
       OR EXISTS (SELECT 1 FROM weekly_classes WHERE coach_id = ?1)
+      OR EXISTS (SELECT 1 FROM schedule_classes WHERE coach_id = ?1)
       OR EXISTS (SELECT 1 FROM checkins WHERE member_id = ?1)
       OR EXISTS (SELECT 1 FROM inbody_records WHERE member_id = ?1)
       OR EXISTS (SELECT 1 FROM admin_users WHERE linked_member_id = ?1) AS used`, m.id, m.name);
@@ -695,6 +701,18 @@ admin.post('/weekly-classes/import', async (c) => {
 admin.post('/weekly-classes/:id/remove', async (c) => {
   await requireRole(c, 'manager');
   await removeWeeklyClass(c.get('db'), pathId(c, 'id'));
+  return c.json({ status: 'success' });
+});
+// 館方班表上實際約的課：匯入（先試跑）、移除
+const importBatch = (prefix) => { const p = taipeiParts(nowMs()); return `${prefix}-${p.year}${pad(p.month)}${pad(p.day)}-${pad(p.hour)}${pad(p.minute)}`; };
+admin.post('/schedule-classes/import', async (c) => {
+  await requireRole(c, 'super_admin');
+  const body = await readJson(c);
+  return c.json(await importSchedule(c.get('db'), body, { batch: importBatch('schedule'), commit: body?.commit === true }));
+});
+admin.post('/schedule-classes/:id/remove', async (c) => {
+  await requireRole(c, 'manager', 'front_desk');
+  await removeScheduleClass(c.get('db'), pathId(c, 'id'));
   return c.json({ status: 'success' });
 });
 // 每天印紙本用：當日各教練班別＋每一堂課（時間、學生、課程、簽到狀態）
