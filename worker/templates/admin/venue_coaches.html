@@ -16,7 +16,7 @@
         </div>
         <div>
             <label>電話（選填）</label>
-            <input type="text" id="f-phone" placeholder="電話">
+            <input type="tel" inputmode="tel" id="f-phone" placeholder="電話">
         </div>
         <div style="display:flex; align-items:flex-end;">
             <button class="primary" onclick="createCoach()">新增</button>
@@ -27,7 +27,9 @@
 <div class="panel">
     <h2>場租教練清單（共 {{ coaches|length }} 位）</h2>
     {% if coaches %}
-    <table class="stack">
+    <input type="search" id="vc-search" placeholder="搜尋姓名或電話" aria-label="搜尋場租教練" autocomplete="off">
+    <div class="empty" id="vc-none" hidden>找不到符合的場租教練</div>
+    <table class="stack compact vc-table">
         <tr><th>姓名</th><th>電話</th><th>LINE 綁定</th><th>狀態</th><th>操作</th></tr>
         {% for c in coaches %}
         <tr id="row-{{ c.id }}">
@@ -53,7 +55,28 @@
     {% endif %}
 </div>
 
+<style>
+    #vc-search { max-width: 320px; margin-bottom: 14px; }
+    @media (max-width: 768px) {
+        #vc-search { max-width: none; }
+        table.vc-table > tbody > tr[hidden] { display: none !important; }
+        table.vc-table > tbody > tr > td:last-child { grid-column: 1 / -1; }
+    }
+</style>
+
 <script>
+    // 名單有上百位時，打字就只留符合的（電話只比對數字）
+    document.getElementById("vc-search")?.addEventListener("input", (ev) => {
+        const q = ev.target.value.trim().toLowerCase();
+        const digits = q.replace(/\D/g, "");
+        let shown = 0;
+        document.querySelectorAll(".vc-table tr[id]").forEach((r) => {
+            const hit = !q || r.cells[0].textContent.toLowerCase().includes(q) || (digits.length >= 3 && r.cells[1].textContent.replace(/\D/g, "").includes(digits));
+            r.hidden = !hit;
+            if (hit) shown += 1;
+        });
+        document.getElementById("vc-none").hidden = shown > 0;
+    });
     async function createCoach() {
         const msg = document.getElementById("create-msg");
         msg.style.display = "none";
@@ -104,7 +127,7 @@
         const res = await fetch(`/admin/venue-coaches/${venueCoachId}/binding-code`, { method: "POST" });
         if (res.ok) {
             const data = await res.json();
-            alert(`綁定碼：${data.code}\n效期至：${data.expires_at}\n\n請口頭告知場租教練本人。`);
+            showBindingCode(data, "場租教練");
         } else {
             alert("產生失敗");
         }

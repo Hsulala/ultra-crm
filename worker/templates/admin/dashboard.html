@@ -198,6 +198,13 @@
         /* 手機：教練欄位保持看得到名字的寬度，整張班表左右滑動，不要把名字擠成「NI…」 */
         table.grid-table { table-layout: auto; width: max-content; min-width: calc(100% + 10px); }
         table.grid-table th:not(.grid-hour-col), td.grid-cell { min-width: 84px; }
+        /* 手機沒有滑鼠移過去的效果，加號要直接看得到；填約課表單時把那一欄撐寬；取消的叉叉放大一點 */
+        .grid-add-btn { color: #b9b6af; }
+        .grid-booking ~ .grid-add-btn { width: 30px; height: 30px; }
+        td.grid-cell:has(.grid-booking + .grid-add-btn) { padding-bottom: 38px !important; }
+        td.grid-cell:has(select) { min-width: 190px; }
+        td.grid-cell:has(select) button { font-size: 14px !important; padding: 7px !important; }
+        .grid-cancel { font-size: 17px; line-height: 1; padding: 6px 8px; margin: -3px -7px -3px 0; }
         /* 左右滑動時，時段那一欄固定在左邊 */
         table.grid-table .grid-hour-col { position: sticky; left: 0; z-index: 2; background: var(--panel) !important; }
     }

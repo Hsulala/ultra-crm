@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
 <title>教練預約</title>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<link rel="stylesheet" href="../shared.css">
+<link rel="stylesheet" href="../shared.css?v=3">
 <style>
     .search { width: 100%; padding: 10px 14px; border: 2px solid var(--ink); border-radius: 10px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); margin-bottom: 10px; }
     .pick-list { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; margin-bottom: 4px; }
@@ -16,7 +16,7 @@
     .pick .sub, .chosen .sub { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 2px; }
     .pick .tag { font-size: 11px; font-weight: 800; color: var(--accent); margin-left: 6px; }
     .chosen { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--accent-soft); border: 2px solid var(--ink); border-radius: 12px; padding: 10px 12px; font-weight: 800; }
-    .chosen button { font: inherit; font-size: 13px; font-weight: 700; border: 2px solid var(--ink); border-radius: 999px; background: #fff; padding: 4px 12px; cursor: pointer; }
+    .chosen button { flex: none; white-space: nowrap; font: inherit; font-size: 13px; font-weight: 700; border: 2px solid var(--ink); border-radius: 999px; background: #fff; padding: 4px 12px; cursor: pointer; }
     .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 8px; }
     .chip { flex: 0 0 auto; min-width: 58px; text-align: center; background: #fff; border: 2px solid var(--ink); border-radius: 12px; padding: 6px 8px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; line-height: 1.3; }
     .chip small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }

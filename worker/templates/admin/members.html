@@ -70,7 +70,7 @@
             <td>{{ p.name }}{% if p.same_name == 0 %} <span class="pill idle">找不到同名學員</span>{% elif p.same_name > 1 and not p.hint_ok %} <span class="pill idle">有 {{ p.same_name }} 位同名</span>{% endif %}</td>
             <td>{{ p.phone }}</td>
             <td>{{ p.member_hint or "—" }}{% if p.hint_ok %} <span class="pill ok">編號相符</span>{% endif %}</td>
-            <td>{{ p.created_at[:16] | replace("T", " ") }}</td>
+            <td>{{ p.created_at | tpe("%Y-%m-%d %H:%M") }}</td>
             <td>
                 <select id="link-{{ p.id }}">
                     <option value="">選擇會員…</option>
@@ -113,11 +113,11 @@
         <div>
             <div class="watch-title">教練課快上完（{{ watch.contracts|length }}）</div>
             {% if watch.contracts %}
-            <table class="watch-table">
+            <table class="watch-table watch-contracts">
                 <tr><th>學員</th><th>教練</th><th>剩餘</th><th>最近上課</th></tr>
                 {% for w in watch.contracts %}
                 <tr>
-                    <td>{% for st in w.students %}<a href="/admin/members/{{ st.id }}/page" class="name-link">{{ st.name }}</a>{% if not loop.last %}、{% endif %}{% endfor %}</td>
+                    <td>{% for st in w.students %}<a href="/admin/members/{{ st.id }}/page" class="name-link">{{ st.name }}</a>{% if not loop.last %}、{% endif %}{% endfor %}{% if w.last_session %}<div class="muted-sm m-only">最近 {{ w.last_session }}</div>{% endif %}</td>
                     <td>{{ w.coach_name }}<span class="muted-sm">・{{ w.course_label }}</span></td>
                     <td>{% if w.remaining <= 0 %}<span class="badge badge-refunded">已上完</span>{% else %}<span class="badge">剩 {{ w.remaining }} 堂</span>{% endif %}</td>
                     <td>{{ w.last_session or "—" }}</td>
@@ -224,6 +224,14 @@
     table.watch-table td, table.watch-table th { padding: 7px 8px; white-space: nowrap; }
     .muted-sm { color: var(--muted); font-size: 12.5px; }
     @media (max-width: 900px) { .watch-grid { grid-template-columns: 1fr; } }
+    .m-only { display: none; }
+    @media (max-width: 768px) {
+        /* 續約追蹤：手機上「最近上課」併到學員名字下面，教練名字可以換行，整張表放得進畫面 */
+        .m-only { display: block; }
+        .watch-contracts :is(th, td):nth-child(4) { display: none; }
+        .panel table.watch-table:not(.grid-table):not(.wb-table) td:is(:first-child, :nth-child(2)) { white-space: normal; overflow-wrap: anywhere; }
+        .panel table.watch-table :is(th, td) { padding-left: 4px; padding-right: 4px; }
+    }
     input[type=search] { -webkit-appearance: none; appearance: none; }
     .page-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
     .page-top .primary { margin-top: 4px; }
@@ -257,7 +265,7 @@
 </style>
 
 <div class="panel" style="font-size:13px; color:#666;">
-    場租教練不算會員，名單、綁定碼都在左側選單的
+    場租教練不算會員，名單、綁定碼都在選單的
     <a href="/admin/venue-coaches/page" style="font-weight:700;">場租教練</a> 頁面管理。
 </div>
 
@@ -364,7 +372,7 @@
         const res = await fetch(`/admin/members/${memberId}/binding-code`, { method: "POST" });
         if (res.ok) {
             const data = await res.json();
-            alert(`綁定碼：${data.code}\n效期至：${data.expires_at}\n\n請口頭告知會員本人。`);
+            showBindingCode(data, "會員");
         } else {
             const body = await res.json().catch(() => ({}));
             alert(typeof body.detail === "string" ? body.detail : "產生失敗");

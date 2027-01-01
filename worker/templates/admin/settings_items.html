@@ -38,7 +38,8 @@
 <div class="panel">
     <div class="panel-head">
         <h2 style="margin:0;">品項清單（共 <span id="visible-count">{{ items|length }}</span> 筆）</h2>
-        <div style="min-width:180px;">
+        <div class="item-filter">
+            <input type="search" id="f-filter-text" placeholder="搜尋品項名稱" aria-label="搜尋品項名稱" autocomplete="off" oninput="filterByCategory()">
             <select id="f-filter-category" onchange="filterByCategory()">
                 <option value="">全部分類</option>
                 {% for cat, label in category_labels.items() %}
@@ -48,7 +49,7 @@
         </div>
     </div>
     {% if items %}
-    <table class="stack">
+    <table class="stack item-table">
         <tr><th>分類</th><th>品項名稱</th><th>單價</th><th>操作</th></tr>
         {% for item in items %}
         <tr id="row-{{ item.id }}" data-category="{{ item.item_category }}">
@@ -67,14 +68,32 @@
     {% endif %}
 </div>
 
+<style>
+    .item-filter { display: flex; gap: 8px; }
+    .item-filter select { width: auto; flex: none; min-width: 120px; }
+    @media (max-width: 768px) {
+        .item-filter { width: 100%; margin-top: 10px; }
+        /* 品項有上百筆：一筆縮成兩行（名稱＋單價、分類＋按鈕），不要一筆一大張卡片 */
+        table.item-table > tbody > tr[id] { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; padding: 8px 12px; margin-bottom: 8px; }
+        table.item-table > tbody > tr[id][hidden] { display: none; }
+        .panel table.item-table:not(.grid-table):not(.wb-table) > tbody > tr > td { padding: 2px 0; border: 0 !important; }
+        table.item-table > tbody > tr > td::before { content: none !important; }
+        table.item-table > tbody > tr > td:nth-child(1) { order: 3; font-size: 13px; font-weight: 600; color: var(--muted); }
+        table.item-table > tbody > tr > td:nth-child(2) { order: 1; font-weight: 800; overflow-wrap: anywhere; }
+        table.item-table > tbody > tr > td:nth-child(3) { order: 2; justify-content: flex-end; font-weight: 700; }
+        table.item-table > tbody > tr > td:nth-child(4) { order: 4; }
+    }
+</style>
+
 <script>
     function filterByCategory() {
         const value = document.getElementById("f-filter-category").value;
+        const text = document.getElementById("f-filter-text").value.trim().toLowerCase();
         const rows = document.querySelectorAll("table tr[data-category]");
         let visible = 0;
         rows.forEach(row => {
-            const show = !value || row.dataset.category === value;
-            row.style.display = show ? "" : "none";
+            const show = (!value || row.dataset.category === value) && row.cells[1].textContent.toLowerCase().includes(text);
+            row.hidden = !show;
             if (show) visible++;
         });
         document.getElementById("visible-count").textContent = visible;
