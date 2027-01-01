@@ -43,11 +43,11 @@ body {
 .loading { text-align: center; padding: 60px 20px; color: var(--muted); font-size: 14px; }
 .error-box { background: var(--danger-bg); color: var(--danger); border: 2px solid var(--ink); border-radius: 12px; padding: 10px 14px; font-size: 14px; font-weight: 600; margin-bottom: 12px; }
 
-select, textarea, input[type=text] {
+select, textarea, input[type=text], input[type=tel], input[type=number], input[type=search] {
     width: 100%; padding: 10px 14px; border: 2px solid var(--ink); border-radius: 10px;
-    font: inherit; font-size: 15px; background: #fff; color: var(--ink); margin-bottom: 14px;
+    font: inherit; font-size: 16px; /* 小於 16px 時 iPhone 點輸入框會放大整個畫面 */ background: #fff; color: var(--ink); margin-bottom: 14px;
 }
-select:focus, textarea:focus, input[type=text]:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+select:focus, textarea:focus, input:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 label { font-size: 14px; color: var(--ink); font-weight: 700; display: block; margin-bottom: 4px; }
 button.primary {
     width: 100%; padding: 11px; background: var(--accent); color: #fff; border: 2.5px solid var(--ink); border-radius: 999px;
@@ -60,9 +60,11 @@ button.primary:disabled { background: #bdbab6; box-shadow: none; cursor: not-all
 .success-toast { background: var(--ok-bg); color: var(--ok); border: 2px solid var(--ink); border-radius: 12px; padding: 10px 14px; font-size: 14px; font-weight: 600; margin-bottom: 12px; }
 
 /* 綁定、教練預約、入口頁 */
-input[type=date] { width: 100%; padding: 10px 14px; border: 2px solid var(--ink); border-radius: 10px; font: inherit; font-size: 15px; background: #fff; color: var(--ink); margin-bottom: 14px; }
-.code-input { font-size: 22px; font-weight: 800; letter-spacing: .12em; text-align: center; text-transform: uppercase; }
+input[type=date] { width: 100%; padding: 10px 14px; border: 2px solid var(--ink); border-radius: 10px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); margin-bottom: 14px; }
+input.code-input { font-size: 22px; font-weight: 800; letter-spacing: .12em; text-align: center; text-transform: uppercase; }
 .hint { font-size: 13px; color: var(--muted); margin: -6px 0 14px; }
+/* 前面不是輸入框時不用往上縮，不然會疊到上一行 */
+:is(.meta-row, .card-title-row, .chosen, .row) + .hint, .hint:first-child { margin-top: 6px; }
 .menu-link { display: flex; justify-content: space-between; align-items: center; text-decoration: none; color: var(--ink); font-weight: 800; font-size: 17px; }
 .menu-link span { color: var(--accent); font-weight: 900; }
 .section-title { font-size: 15px; font-weight: 900; margin: 22px 4px 10px; }

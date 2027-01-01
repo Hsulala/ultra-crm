@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
 <title>排班</title>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<link rel="stylesheet" href="../shared.css">
+<link rel="stylesheet" href="../shared.css?v=3">
 <style>
     .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
     .tabs button { flex: 1; padding: 9px 0; border: 2.5px solid var(--ink); border-radius: 999px; background: #fff; font: inherit; font-size: 15px; font-weight: 800; cursor: pointer; }
@@ -37,8 +37,11 @@
     .wrow { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px dashed #ccc; }
     .wrow .l { width: 44px; font-weight: 900; }
     .pub { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px dashed #ccc; font-size: 15px; }
-    .pub.mine { font-weight: 900; color: var(--accent); }
-    .pub .d { font: italic 800 18px "Barlow Condensed", sans-serif; min-width: 88px; }
+    .pub .who { flex: 1; min-width: 0; }
+    .pub .who > span { display: block; }
+    .pub .who i { font-style: normal; color: var(--muted); display: inline-block; width: 26px; }
+    .pub.mine .d, .pub .who b { font-weight: 900; color: #b85a12; }
+    .pub .d { font: italic 800 18px "Barlow Condensed", sans-serif; flex: 0 0 88px; white-space: nowrap; }
     .bigbtn { width: 100%; margin-top: 12px; }
 </style>
 </head>
@@ -233,11 +236,9 @@
         }
         const byDate = new Map();
         for (const s of list) { if (!byDate.has(s.work_date)) byDate.set(s.work_date, []); byDate.get(s.work_date).push(s); }
-        const order = { morning: 0, afternoon: 1, evening: 2 };
         document.getElementById("content").innerHTML = `<div class="card">` + [...byDate.entries()].map(([date, rows]) => {
             const mine = rows.some((r) => r.mine);
-            rows.sort((a, b) => order[a.shift] - order[b.shift]);
-            return `<div class="pub ${mine ? "mine" : ""}"><span class="d">${date.slice(5).replace("-", "/")}（${WD[weekday(date)]}）</span><span style="text-align:right">${rows.map((r) => `${SHIFTS.find((x) => x[0] === r.shift)[1]} ${esc(r.coach_name)}`).join("　")}</span></div>`;
+            return `<div class="pub ${mine ? "mine" : ""}"><span class="d">${date.slice(5).replace("-", "/")}（${WD[weekday(date)]}）</span><span class="who">${SHIFTS.filter((x) => rows.some((r) => r.shift === x[0])).map((x) => `<span><i>${x[1]}</i>${rows.filter((r) => r.shift === x[0]).map((r) => (r.mine ? `<b>${esc(r.coach_name)}</b>` : esc(r.coach_name))).join("、")}</span>`).join("")}</span></div>`;
         }).join("") + `</div><div class="legend">橘色粗體＝有你的班</div>`;
     }
 

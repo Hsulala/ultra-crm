@@ -675,6 +675,7 @@ admin.get('/schedule/page', async (c) => {
   }
   return render(c, 'admin/schedule.html', {
     availability_json: pyDumps(availByDay), weekly: await weeklyClasses(db), can_edit_weekly: ['manager', 'super_admin'].includes(user.role),
+    can_edit: ['manager', 'super_admin'].includes(user.role), day_is_this_month: today >= start && today < end,
     current_user: user, active: 'schedule', today, year, month, weeks, coaches,
     prev_year: month === 1 ? year - 1 : year, prev_month: month === 1 ? 12 : month - 1, next_year: month === 12 ? year + 1 : year, next_month: month === 12 ? 1 : month + 1,
     schedule_by_day_json: pyDumps(byDay), coaches_json: pyDumps(coaches.map((x) => ({ id: x.id, name: x.name }))), staff_json: pyDumps(staff.map((a) => ({ id: a.id, name: a.username }))),

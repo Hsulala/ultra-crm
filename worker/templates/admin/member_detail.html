@@ -218,7 +218,7 @@
         </div>
         {% if inbody %}
         <div class="table-wrap">
-        <table>
+        <table class="stack compact">
             <tr><th>測量日</th><th>體重</th><th>骨骼肌</th><th>體脂率</th><th>InBody 分數</th></tr>
             {% for r in inbody %}
             <tr><td>{{ r.measured_on }}</td><td>{{ r.weight if r.weight is not none else "—" }}</td><td>{{ r.skeletal_muscle if r.skeletal_muscle is not none else "—" }}</td><td>{{ (r.body_fat_pct ~ "%") if r.body_fat_pct is not none else "—" }}</td><td>{{ r.inbody_score if r.inbody_score is not none else "—" }}</td></tr>
@@ -473,7 +473,7 @@
     }
 
     async function issueBindingCode() {
-        try { const d = await post(`/admin/members/${MEMBER_ID}/binding-code`); alert(`綁定碼：${d.code}\n效期至：${d.expires_at}\n\n請口頭告知會員本人。`); }
+        try { const d = await post(`/admin/members/${MEMBER_ID}/binding-code`); showBindingCode(d, "會員"); }
         catch (e) { alert(e.message); }
     }
     async function unbindLine() {

@@ -19,7 +19,7 @@
 
 <h1 class="page-title">InBody 體測</h1>
 <p class="page-hint">
-    幫學員量完 InBody，用手機拍下報告上傳；{% if ai_enabled %}系統會先自動讀出數字，你核對後再儲存。{% else %}目前請照報告手動輸入數字（想要自動讀取，請店長設定 ANTHROPIC_API_KEY）。{% endif %}
+    幫學員量完 InBody，用手機拍下報告上傳；{% if ai_enabled %}系統會先自動讀出數字，你核對後再儲存。{% else %}目前請照報告手動輸入數字。{% if current_user.role in ["manager", "super_admin"] %}（想要自動讀取，要先設定 ANTHROPIC_API_KEY）{% endif %}{% endif %}
     學員在 LINE 的「InBody 體測紀錄」只能看到自己的數字、趨勢圖，並可下載報告 PDF。{% if is_coach %}你只能處理自己帶的學員。{% endif %}
 </p>
 

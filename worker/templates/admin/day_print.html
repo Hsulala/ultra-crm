@@ -24,6 +24,15 @@
         .muted { color: #888; }
         tr { page-break-inside: avoid; }
         @page { size: A4; margin: 10mm; }
+        /* 手機預覽：不用 A4 寬度，工具列換行 */
+        @media screen and (max-width: 768px) {
+            .toolbar { flex-wrap: wrap; gap: 8px; }
+            .toolbar a, .toolbar button { padding: 7px 14px; font-size: 14px; white-space: nowrap; }
+            .sheet { width: auto; min-height: 0; margin: 10px; padding: 16px 14px; }
+            h1 { font-size: 19px; }
+            th, td { padding: 5px; overflow-wrap: anywhere; }
+            th[style] { width: auto !important; }
+        }
         @media print {
             body { background: #fff; }
             .toolbar { display: none; }

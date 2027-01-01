@@ -317,10 +317,12 @@ export async function buildDayGrid(db, date) {
     ["SELECT * FROM venue_bookings WHERE slot_date = ? AND status = 'booked' ORDER BY slot_start_time, id", date],
     ["SELECT * FROM trial_bookings WHERE slot_date = ? AND status = 'booked' ORDER BY slot_start_time, id", date],
   ]);
+  // 平常 08:00～21:00；這天有人約在範圍外（LINE 約課可以選 07:00、22:00）就多列那幾列，不然後台看不到那堂課
+  const hours = [...new Set([...DAY_GRID_HOURS, ...bookings.map((b) => b.slot_start_time), ...trials.map((x) => x.slot_start_time), ...venueBookings.map((v) => v.slot_start_time)])].sort();
   const shiftsByCoach = new Map();
   for (const s of schedules) { if (!shiftsByCoach.has(s.coach_id)) shiftsByCoach.set(s.coach_id, []); shiftsByCoach.get(s.coach_id).push(s.shift); }
   const strength = new Map();
-  const pilatesByHour = new Map(DAY_GRID_HOURS.map((h) => [h, []]));
+  const pilatesByHour = new Map(hours.map((h) => [h, []]));
   for (const b of bookings) {
     if (b.area === 'pilates') { if (!pilatesByHour.has(b.slot_start_time)) pilatesByHour.set(b.slot_start_time, []); pilatesByHour.get(b.slot_start_time).push(b); }
     else if (b.coach_id != null) { const k = `${b.coach_id}|${b.slot_start_time}`; if (!strength.has(k)) strength.set(k, []); strength.get(k).push(b); }
@@ -334,7 +336,7 @@ export async function buildDayGrid(db, date) {
 
   const columns = coaches.map((coach) => {
     const cells = {};
-    for (const h of DAY_GRID_HOURS) {
+    for (const h of hours) {
       cells[h] = [
         ...(strength.get(`${coach.id}|${h}`) ?? []).map((b) => ({ booking_id: b.id, kind: 'booking', status: b.status, label: names(students(b.contract_id)), students: names(students(b.contract_id)) })),
         ...trials.filter((t) => t.area === 'strength' && t.coach_id === coach.id && t.slot_start_time === h).map((t) => ({ booking_id: t.id, kind: 'trial', label: `【體驗】${t.customer_name}`, students: `【體驗】${t.customer_name}` })),
@@ -352,7 +354,7 @@ export async function buildDayGrid(db, date) {
   const venueNames = new Map(venueRows.map((v) => [v.id, v.name]));
   const venueColumns = VENUE_SLOT_NUMBERS.map((slot) => {
     const cells = {};
-    for (const h of DAY_GRID_HOURS) {
+    for (const h of hours) {
       cells[h] = venueBookings.filter((vb) => vb.slot_number === slot && vb.slot_start_time === h).map((vb) => ({
         booking_id: vb.id,
         label: `${vb.customer_name}／${venueNames.get(vb.venue_coach_id) ?? '?'}${vb.party_size === 2 ? '(1對2)' : ''}`,
@@ -369,7 +371,7 @@ export async function buildDayGrid(db, date) {
     return { contract_id: c.id, label: `${names(students(c.id))}（${coachLabel}・${leftLabel(c)}）` };
   });
   const pilatesCells = {};
-  for (const h of DAY_GRID_HOURS) {
+  for (const h of hours) {
     pilatesCells[h] = (pilatesByHour.get(h) ?? []).map((b) => {
       const s = students(b.contract_id);
       const coachName = b.coach_id != null ? (coachNames.get(b.coach_id) ?? '?') : (venueNames.get(b.venue_coach_id) ?? '?');
@@ -379,5 +381,5 @@ export async function buildDayGrid(db, date) {
       pilatesCells[h].push({ booking_id: t.id, kind: 'trial', coach_id: t.coach_id, label: `【體驗】${t.customer_name}／${coachNames.get(t.coach_id) ?? '?'}`, students: `【體驗】${t.customer_name}`, coach: coachNames.get(t.coach_id) ?? '?' });
     }
   }
-  return { hours: DAY_GRID_HOURS, columns, venue_columns: venueColumns, pilates_cells: pilatesCells, pilates_contract_options: pilatesOptions };
+  return { hours, columns, venue_columns: venueColumns, pilates_cells: pilatesCells, pilates_contract_options: pilatesOptions };
 }
