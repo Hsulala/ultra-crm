@@ -251,7 +251,7 @@ liff.post('/bookings', async (c) => {
   return c.json(p.repeat_weeks > 1 ? { ...bookingOut(created[0]), created: created.map(bookingOut), conflicts } : bookingOut(created[0]));
 });
 
-// 約課時只列有空的時段（教練有班、沒被占用；皮拉提斯名額夠）
+// 約課時只列有空的時段（沒被占用；皮拉提斯名額夠；跟班表無關）
 liff.get('/bookings/available-slots', async (c) => {
   const coach = await requireMemberRole(c, 'coach');
   const db = c.get('db');

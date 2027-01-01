@@ -167,11 +167,11 @@ test('學員自己約：只能約自己合約的教練、有空的時段、還�
   const { sql, line } = setup(ctx);
   sql.exec("INSERT INTO schedules (work_date, shift, coach_id, status) VALUES ('2026-10-28', 'morning', 1, 'published'), ('2026-10-27', 'morning', 1, 'published'), ('2026-10-27', 'afternoon', 1, 'published')");
   const book = (json, who = 'line-3') => line(who, 'POST', '/api/liff/bookings', json);
-  assert.equal((await book(at(1, '2026-10-28', '10:00:00'))).status, 200);
+  assert.equal((await book(at(1, '2026-10-28', '15:00:00'))).status, 200); // 只排早班，下午一樣約得到
   assert.equal((await book(at(1, '2026-10-28', '11:00:00'), 'line-4')).status, 403); // 不是他的合約
   assert.equal((await book(at(1, '2026-10-28', '11:00:00', { coach_id: 2 }))).status, 400); // 不是合約上的教練
   assert.equal((await book(at(1, '2026-10-28', '11:00:00', { area: 'pilates' }))).status, 400);
-  assert.equal((await book(at(1, '2026-10-28', '15:00:00'))).status, 400); // 教練下午沒班
+  assert.equal((await book(at(1, '2026-10-28', '15:00:00'))).status, 400); // 這個時段已經有課
   assert.equal((await book(at(1, '2026-10-28', '03:00:00'))).status, 400);
   assert.equal((await book(at(1, '2026-10-28', '11:30:00'))).status, 400);
   assert.equal((await book(at(1, '2026-10-27', '10:00:00'))).status, 400); // 今天已經過去的時段
