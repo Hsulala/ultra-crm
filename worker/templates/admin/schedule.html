@@ -41,6 +41,48 @@
     </p>
 </div>
 
+<div class="panel" id="weekly">
+    <div class="panel-head">
+        <h2 style="margin:0;">平常的課</h2>
+        {% if weekly.count %}
+        <select id="weekly-coach" aria-label="選擇教練" style="width:auto; min-width:150px;">
+            <option value="">全部教練</option>
+            {% for name in weekly.coaches %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+        </select>
+        {% endif %}
+    </div>
+    <p class="hint" style="margin:0 0 14px;">每位教練每週固定的課，排班時參考用；不是預約，也不會扣堂。</p>
+    {% if weekly.count %}
+    <div class="week-grid">
+        {% for day in weekly.days %}
+        <section class="week-day" data-weekday="{{ day.weekday }}">
+            <h3>週{{ day.label }}</h3>
+            {% for w in day.classes %}
+            <div class="week-class" data-coach="{{ w.coach_name }}" data-hour="{{ w.start_time }}"{% if w.note %} title="{{ w.note }}"{% endif %}>
+                <b>{{ w.start_time }}</b> <span class="week-who">{{ w.students }}</span>
+                <small>{{ w.coach_name }}{% if w.course_type == 'pilates' %}・皮拉提斯{% endif %}</small>
+                {% if can_edit_weekly %}<button type="button" class="week-x" data-id="{{ w.id }}" aria-label="移除這堂固定課">&times;</button>{% endif %}
+            </div>
+            {% endfor %}
+            <p class="week-none" {% if day.classes|length %}hidden{% endif %}>沒有固定課</p>
+        </section>
+        {% endfor %}
+    </div>
+    {% else %}
+    <p style="color:var(--muted); margin:0;">還沒有固定課。</p>
+    {% endif %}
+    {% if can_edit_weekly %}
+    <form id="weekly-add" class="week-add">
+        <select name="coach_id" required aria-label="教練"><option value="">教練</option>{% for c in coaches %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select>
+        <select name="weekday" aria-label="星期">{% for day in weekly.days %}<option value="{{ day.weekday }}">週{{ day.label }}</option>{% endfor %}</select>
+        <input type="time" name="start_time" required aria-label="時間">
+        <input name="students" required maxlength="80" placeholder="學員姓名" aria-label="學員姓名">
+        <select name="course_type" aria-label="課程"><option value="strength">重訓</option><option value="pilates">皮拉提斯</option></select>
+        <button class="btn-outline">新增固定課</button>
+    </form>
+    {% endif %}
+</div>
+
 <div id="day-modal" style="display:none; position:fixed; inset:0; background:rgba(17,17,17,0.5); z-index:120; align-items:center; justify-content:center;">
     <div class="modal-card">
         <div class="panel-head">
@@ -64,6 +106,17 @@
     .cal-entry { font-size: 12px; font-weight: 700; padding: 1px 9px; margin-bottom: 3px; border-radius: 999px; border: 2px solid var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cal-entry.draft { background: #fff; color: var(--muted); border-color: var(--muted); border-style: dashed; }
     .cal-entry.published { background: var(--accent); color: #fff; }
+    .week-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+    .week-day { background: var(--soft); border: 1.5px solid var(--rule); border-radius: 14px; padding: 8px; min-width: 0; }
+    .week-day h3 { margin: 0 0 6px; font-size: 14px; text-align: center; }
+    .week-class { position: relative; background: #fff; border: 1.5px solid var(--rule); border-radius: 10px; padding: 5px 8px; margin-bottom: 6px; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+    .week-class small { display: block; padding-right: 16px; color: var(--muted); font-size: 12px; }
+    .week-x { position: absolute; right: 2px; bottom: 0; border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1; padding: 5px 7px; cursor: pointer; }
+    .week-x:hover { color: var(--danger); }
+    .week-none { color: var(--muted); font-size: 12px; text-align: center; margin: 6px 0; }
+    .week-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; align-items: center; }
+    .week-add > * { width: auto; flex: 1 1 120px; margin: 0; }
+    @media (max-width: 1000px) { .week-grid { grid-template-columns: 1fr; } .week-day h3 { text-align: left; } .week-day .week-who { margin-right: 6px; } .week-class small { display: inline; } }
     .legend-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin: 0 5px 0 14px; vertical-align: middle; border: 2px solid var(--ink); }
     .legend-dot.draft { background: #fff; border-style: dashed; border-color: var(--muted); }
     .legend-dot.published { background: var(--accent); }
@@ -111,6 +164,7 @@
                 <div style="margin-bottom:16px;">
                     <label style="display:block; font-weight:900; font-size:14px; margin-bottom:8px;">${s.label}</label>
                     <div style="font-size:12px; color:var(--muted); margin-bottom:6px;">教練可上：${((AVAILABILITY[currentDay] || {})[s.value] || []).join("、") || "（沒有人）"}</div>
+                    <div style="font-size:12px; color:var(--muted); margin-bottom:6px;" data-weekly="${s.value}"></div>
                     ${chips}
                     <div class="form-row" style="margin-bottom:0;">
                         <div>
@@ -130,7 +184,12 @@
             `;
         }).join("");
 
+        // 這天是星期幾 → 那天平常的課，列在各班下面（用 textContent，姓名不會被當成 HTML）
+        const weekday = (new Date(`${currentDay}T00:00:00Z`).getUTCDay() + 6) % 7;
+        const usual = [...document.querySelectorAll(`.week-day[data-weekday="${weekday}"] .week-class`)];
         SHIFTS.forEach(s => {
+            const mine = usual.filter(x => { const h = Number(x.dataset.hour.slice(0, 2)); return s.value === (h < 13 ? "morning" : h < 18 ? "afternoon" : "evening"); });
+            if (mine.length) body.querySelector(`[data-weekly="${s.value}"]`).textContent = "平常的課：" + mine.map(x => `${x.dataset.hour} ${x.dataset.coach}（${x.querySelector(".week-who").textContent}）`).join("、");
             document.getElementById(`add-coach-${s.value}`).onchange = (ev) => {
                 if (ev.target.value) addEntry(s.value, { coach_id: Number(ev.target.value) });
             };
@@ -162,6 +221,28 @@
             alert("移除失敗");
         }
     }
+
+    document.getElementById("weekly-coach")?.addEventListener("change", (ev) => {
+        document.querySelectorAll(".week-day").forEach(d => {
+            let shown = 0;
+            d.querySelectorAll(".week-class").forEach(x => { x.hidden = Boolean(ev.target.value) && x.dataset.coach !== ev.target.value; if (!x.hidden) shown += 1; });
+            d.querySelector(".week-none").hidden = shown > 0;
+        });
+    });
+    async function weeklyPost(url, data) {
+        const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+        if (res.ok) { location.hash = "weekly"; location.reload(); return; }
+        const d = (await res.json().catch(() => ({}))).detail;
+        alert(typeof d === "string" ? d : "沒有存成功，請再試一次");
+    }
+    document.getElementById("weekly-add")?.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const f = Object.fromEntries(new FormData(ev.target));
+        weeklyPost("/admin/weekly-classes", { ...f, coach_id: Number(f.coach_id), weekday: Number(f.weekday) });
+    });
+    document.querySelectorAll(".week-x").forEach(b => b.addEventListener("click", () => {
+        if (confirm("要把這堂從固定課移除嗎？")) weeklyPost(`/admin/weekly-classes/${b.dataset.id}/remove`, {});
+    }));
 
     async function publishMonth() {
         const res = await fetch("/admin/schedule/publish", {
