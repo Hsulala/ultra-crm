@@ -1,6 +1,7 @@
 // 班次交接現金對帳（對應 app/services/cash_service.py）。
 //   應有現金 = 期初現金 + 區間內現金收款 + 現金收入異動 − 現金支出異動
 //   差額     = 實點 − 應有
+// 匯入的舊資料（import_batch 有值）不算：那些錢早就收走了，匯入那一刻不會有現金進抽屜。
 // 區間用資料的 created_at（系統寫入時間）切：(interval_start, closed_at]。金額一律用「分」計算。
 import { HttpError } from '../lib/http.js';
 import { addDays, dayStartUtc, nowMs, nowUtc, parseInstant, taipeiDate, taipeiParts, taipeiToday } from '../lib/time.js';
@@ -58,7 +59,7 @@ async function openInterval(db, businessDate) {
 }
 
 const cashSalesCents = async (db, start, end) =>
-  Number(await db.value(`SELECT coalesce(CAST(round(sum(amount * 100)) AS INTEGER), 0) FROM revenue_details WHERE created_at > ? AND created_at <= ? AND ${IS_CASH_SQL}`, start, end));
+  Number(await db.value(`SELECT coalesce(CAST(round(sum(amount * 100)) AS INTEGER), 0) FROM revenue_details WHERE import_batch IS NULL AND created_at > ? AND created_at <= ? AND ${IS_CASH_SQL}`, start, end));
 
 async function movementTotalsCents(db, start, end) {
   const rows = await db.all(`SELECT direction, coalesce(CAST(round(sum(amount * 100)) AS INTEGER), 0) AS c FROM cash_movements
@@ -188,12 +189,12 @@ export async function usernames(db) {
 export async function closingDetail(db, c) {
   const start = c.interval_start;
   const end = c.closed_at;
-  const sales = await db.all(`SELECT * FROM revenue_details WHERE created_at > ? AND created_at <= ? AND ${IS_CASH_SQL} ORDER BY created_at, id`, start, end);
+  const sales = await db.all(`SELECT * FROM revenue_details WHERE import_batch IS NULL AND created_at > ? AND created_at <= ? AND ${IS_CASH_SQL} ORDER BY created_at, id`, start, end);
   const saleRows = sales.map((e) => ({ entry: e, created_local: e.created_at, backfilled: e.entry_date !== taipeiDate(e.created_at) }));
   const movements = await db.all('SELECT * FROM cash_movements WHERE created_at > ? AND created_at <= ? ORDER BY created_at, id', start, end);
   const endMs = parseInstant(end);
   const movementRows = movements.map((m) => ({ movement: m, created_local: m.created_at, voided_after_close: Boolean(m.voided_at && parseInstant(m.voided_at) > endMs) }));
-  const methodRows = await db.all('SELECT payment_method, count(id) AS n FROM revenue_details WHERE created_at > ? AND created_at <= ? GROUP BY payment_method ORDER BY payment_method', start, end);
+  const methodRows = await db.all('SELECT payment_method, count(id) AS n FROM revenue_details WHERE import_batch IS NULL AND created_at > ? AND created_at <= ? GROUP BY payment_method ORDER BY payment_method', start, end);
   const other = {};
   for (const r of methodRows) if (!isCash(r.payment_method)) other[r.payment_method] = r.n;
   const nonstandard = Object.keys(other).filter((m) => !STANDARD_PAYMENT_METHODS.includes(String(m ?? '').trim().toLowerCase())).sort();

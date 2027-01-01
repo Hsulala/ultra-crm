@@ -20,6 +20,7 @@ import { CATEGORY_LABELS, CONTRACT_LABEL_SQL, PAYMENT_KIND_LABELS, applyMembersh
 import * as cash from '../services/cash.js';
 import { canAccessMember } from '../services/inbody.js';
 import { runImport } from '../services/legacy.js';
+import { applyPlan, snapshot } from '../services/legacySync.js';
 import { dismissProfile, linkAllSuggested, linkProfileToMember, pendingWithSuggestions } from '../services/profiles.js';
 import { LEAVE_REASONS, createLeave, currentLeaves, daysBetween, deleteLeave, endLeave } from '../services/leaves.js';
 import { KIND_LABELS, memberProfile, renewalWatch } from '../services/memberProfile.js';
@@ -1016,7 +1017,7 @@ admin.get('/legacy-import/page', async (c) => {
     revenue: Number(await db.value('SELECT count(id) FROM revenue_details')),
     imported: (await db.all('SELECT DISTINCT import_batch FROM members WHERE import_batch IS NOT NULL ORDER BY import_batch')).map((r) => r.import_batch),
   };
-  return render(c, 'admin/legacy_import.html', { current_user: user, active: 'legacy-import', current });
+  return render(c, 'admin/legacy_import.html', { current_user: user, active: 'legacy-import', current, today: taipeiToday() });
 });
 admin.post('/legacy-import', async (c) => {
   await requireRole(c, 'super_admin');
@@ -1035,6 +1036,19 @@ admin.post('/legacy-import', async (c) => {
   const report = await runImport(c.get('db'), data, { batch, clearExisting: clear, commit });
   report.issue_samples = (data.issues ?? []).slice(0, 300);
   return c.json(report);
+});
+
+// 補上新資料：比對在瀏覽器做（app/static/legacy-sync.mjs），這裡只給現況、只收差異
+admin.get('/legacy-sync/snapshot/:part', async (c) => {
+  await requireRole(c, 'super_admin');
+  const since = c.req.query('since');
+  const body = await snapshot(c.get('db'), c.req.param('part'), { after: Number(c.req.query('after')) || 0, ...(isDate(since) ? { since } : {}) });
+  return c.body(body, 200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+});
+admin.post('/legacy-sync', async (c) => {
+  const user = await requireRole(c, 'super_admin');
+  const p = taipeiParts(nowMs());
+  return c.json(await applyPlan(c.get('db'), await readJson(c), { batch: `sync-${p.year}${pad(p.month)}${pad(p.day)}-${pad(p.hour)}${pad(p.minute)}`, adminId: user.id }));
 });
 
 // 原本的錯誤處理：HttpError → {"detail": …}；303 轉回登入頁
