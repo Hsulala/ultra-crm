@@ -111,7 +111,7 @@
                 </div>
                 {% endfor %}
                 {% if col.cells[h]|length == 0 %}
-                <button class="grid-add-btn" onclick="showAddForm({{ col.coach_id }}, '{{ h|hh }}:00:00', this)">＋</button>
+                <button class="grid-add-btn" onclick="showAddForm({{ col.coach_id }}, '{{ h|hh }}:00:00')">＋</button>
                 {% endif %}
             </td>
             {% endfor %}
@@ -124,7 +124,7 @@
                 </div>
                 {% endfor %}
                 {% if col.cells[h]|length == 0 %}
-                <button class="grid-add-btn" onclick="showVenueAddForm({{ col.slot_number }}, '{{ h|hh }}:00:00', this)">＋</button>
+                <button class="grid-add-btn" onclick="showVenueAddForm({{ col.slot_number }}, '{{ h|hh }}:00:00')">＋</button>
                 {% endif %}
             </td>
             {% endfor %}
@@ -135,7 +135,7 @@
                     {% if booking.status != 'completed' and (can_cancel_all or (booking.kind != 'sheet' and my_coach_id and booking.coach_id == my_coach_id)) %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% elif booking.kind == 'sheet' %}removeSheetClass{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
                 </div>
                 {% endfor %}
-                <button class="grid-add-btn" onclick="showPilatesAddForm('{{ h|hh }}:00:00', this)">＋</button>
+                <button class="grid-add-btn" onclick="showPilatesAddForm('{{ h|hh }}:00:00')">＋</button>
             </td>
         </tr>
         {% endfor %}
@@ -222,23 +222,95 @@
         }
     }
 
-    function showAddForm(coachId, hourStr, btn) {
-        const options = CONTRACT_OPTIONS[coachId] || [];
-        const select = document.createElement("select");
-        select.style.fontSize = "11px";
-        select.style.width = "100%";
-        select.innerHTML = '<option value="">選合約約課...</option><option value="trial">＋ 體驗課（不用合約）</option>' +
-            options.map(o => `<option value="${o.contract_id}">${o.label}</option>`).join("");
-        select.onchange = () => select.value === "trial" ? openTrial("strength", coachId, hourStr, select) : addBooking(select, { coach_id: Number(coachId), contract_id: Number(select.value), slot_date: TARGET_DATE, slot_start_time: hourStr });
-        btn.replaceWith(select);
-        select.focus();
+    // ---- 新增預約：點格子的「＋」開視窗，教練、學生都能打字搜尋 ----
+    let bookCtx = null;
+    const $b = (id) => document.getElementById(id);
+    function fillCombo(sel, options, placeholder) {
+        sel.innerHTML = `<option value="">${placeholder}</option>` + options.map((o) => `<option value="${o.value}"${o.note ? ` data-note="${escHtml(o.note)}"` : ""}${o.keep ? " data-keep" : ""}>${escHtml(o.label)}</option>`).join("");
+        enhanceCombo(sel);
+        sel.parentNode.querySelector("input").placeholder = placeholder;
+        sel.dispatchEvent(new Event("combo:refresh"));
     }
+    function openBook(ctx, title) {
+        bookCtx = ctx;
+        $b("book-title").textContent = `${title}　${TARGET_DATE} ${ctx.hourStr.slice(0, 5)}`;
+        $b("book-msg").textContent = "";
+        $b("book-class").style.display = ctx.venue ? "none" : "block";
+        $b("book-venue").style.display = ctx.venue ? "block" : "none";
+        $b("book-dlg").showModal();
+        $b(ctx.venue ? "book-vcoach" : "book-contract").parentNode.querySelector("input").focus();
+    }
+    function openClassBook(ctx, title, options) {
+        fillCombo($b("book-contract"), options.map((o) => ({ value: o.contract_id, label: o.label })).concat({ value: "trial", label: "＋ 體驗課（不用合約）", keep: true }), "打學生姓名搜尋");
+        openBook(ctx, title);
+    }
+    function showAddForm(coachId, hourStr) {
+        const coach = TRIAL_COACHES.find((c) => c.id === Number(coachId));
+        openClassBook({ area: "strength", coachId: Number(coachId), hourStr }, `${coach ? coach.name : ""} 約課`, CONTRACT_OPTIONS[coachId] || []);
+    }
+    function showPilatesAddForm(hourStr) { openClassBook({ area: "pilates", coachId: null, hourStr }, "皮拉提斯約課", PILATES_CONTRACT_OPTIONS); }
 
-    async function addBooking(select, payload) {
-        if (!select.value) return;
-        const error = await sendBooking("/admin/bookings", payload);
-        if (error) alert(error);
-        select.value = "";
+    // 場租：選教練 → 只列他還有堂數的學生；也可以先找學生，會自動帶出教練。清單沒有的客人直接打名字
+    let venueStudents = null;
+    function fillVenueStudents() {
+        const coachId = Number($b("book-vcoach").value);
+        const rows = (venueStudents || []).map((v, i) => ({ v, i })).filter(({ v }) => !coachId || v.venue_coach_id === coachId);
+        fillCombo($b("book-vstudent"), rows.map(({ v, i }) => ({ value: i, label: v.names, note: `${coachId ? "" : v.coach_name + "・"}剩 ${v.remaining} 堂` })), rows.length || !coachId ? "打姓名搜尋，或直接輸入新客人" : "這位教練沒有還有堂數的學生，直接輸入姓名");
+    }
+    async function showVenueAddForm(slotNumber, hourStr) {
+        if (!VENUE_COACH_OPTIONS.length) { alert("目前沒有啟用中的場租教練，請先去「場租教練」頁面新增"); return; }
+        fillCombo($b("book-vcoach"), VENUE_COACH_OPTIONS.map((c) => ({ value: c.id, label: c.name })), "打教練名字搜尋");
+        $b("book-vsize").value = "1";
+        fillVenueStudents();
+        openBook({ venue: true, slotNumber: Number(slotNumber), hourStr }, `場租 ${slotNumber} 約課`);
+        if (!venueStudents) {
+            const res = await fetch("/admin/venue-coaches/students").catch(() => null);
+            if (res && res.ok) { venueStudents = await res.json(); if (!$b("book-vstudent").value) fillVenueStudents(); }
+        }
+    }
+    const pickedVenueStudent = () => { const v = $b("book-vstudent").value; return v && !v.startsWith("new:") ? venueStudents[Number(v)] : null; };
+    function onVenueCoach() {
+        $b("book-vstudent").dispatchEvent(new Event("combo:commit"));
+        const s = pickedVenueStudent();
+        if (s && s.venue_coach_id === Number($b("book-vcoach").value)) return;
+        const typed = $b("book-vstudent").value.startsWith("new:");
+        if (!typed) fillVenueStudents();
+    }
+    function onVenueStudent() {
+        const s = pickedVenueStudent();
+        if (!s) return;
+        $b("book-vsize").value = String(s.party_size);
+        const coach = $b("book-vcoach");
+        if (Number(coach.value) !== s.venue_coach_id) { coach.value = String(s.venue_coach_id); coach.dispatchEvent(new Event("combo:refresh")); }
+    }
+    async function submitBook() {
+        const msg = $b("book-msg");
+        const btn = $b("book-submit");
+        if (btn.disabled) return;
+        // 名字打到一半就直接按預約，也算填好
+        (bookCtx.venue ? ["book-vcoach", "book-vstudent"] : ["book-contract"]).forEach((id) => $b(id).dispatchEvent(new Event("combo:commit")));
+        const at = { slot_date: TARGET_DATE, slot_start_time: bookCtx.hourStr };
+        let url = "/admin/bookings"; let payload;
+        if (bookCtx.venue) {
+            const s = pickedVenueStudent();
+            const name = s ? s.names : $b("book-vstudent").value.replace(/^new:/, "").trim();
+            const coachId = Number($b("book-vcoach").value);
+            if (!coachId) { msg.textContent = "請選教練"; return; }
+            if (!name) { msg.textContent = "請選學生，或輸入客人姓名"; return; }
+            url = "/admin/venue-bookings";
+            payload = { ...at, venue_coach_id: coachId, customer_name: name, party_size: Number($b("book-vsize").value), area: "strength", slot_number: bookCtx.slotNumber };
+        } else {
+            const v = $b("book-contract").value;
+            if (!v) { msg.textContent = "請選學生"; return; }
+            payload = { ...at, contract_id: Number(v), ...(bookCtx.coachId ? { coach_id: bookCtx.coachId } : {}) };
+        }
+        btn.disabled = true;
+        try { msg.textContent = await sendBooking(url, payload) || ""; } finally { btn.disabled = false; }
+    }
+    function onContractPick() {
+        if ($b("book-contract").value !== "trial") return;
+        $b("book-dlg").close();
+        openTrial(bookCtx.area, bookCtx.coachId, bookCtx.hourStr);
     }
 
     async function cancelBooking(bookingId) {
@@ -252,78 +324,17 @@
         }
     }
 
-    function showVenueAddForm(slotNumber, hourStr, btn) {
-        if (VENUE_COACH_OPTIONS.length === 0) {
-            alert("目前沒有啟用中的場租教練，請先去「場租教練」頁面新增");
-            return;
-        }
-        const wrap = document.createElement("div");
-        wrap.innerHTML = `
-            <input type="text" placeholder="客人姓名" style="width:100%; font-size:11px; margin-bottom:3px; padding:3px;">
-            <select style="width:100%; font-size:11px; margin-bottom:3px;">
-                <option value="">選教練...</option>
-                ${VENUE_COACH_OPTIONS.map(c => `<option value="${c.id}">${c.name}</option>`).join("")}
-            </select>
-            <select style="width:100%; font-size:11px; margin-bottom:3px;">
-                <option value="1">1人</option>
-                <option value="2">1對2</option>
-            </select>
-            <button style="width:100%; font-size:11px; background:var(--accent); color:#fff; border:2px solid var(--ink); border-radius:999px; font-weight:700; padding:3px; cursor:pointer;">送出</button>
-        `;
-        const [nameInput, coachSelect, sizeSelect, submitBtn] = wrap.children;
-        submitBtn.onclick = () => addVenueBooking(slotNumber, hourStr, nameInput.value.trim(), coachSelect.value, Number(sizeSelect.value));
-        btn.replaceWith(wrap);
-        nameInput.focus();
-    }
-
-    async function addVenueBooking(slotNumber, hourStr, customerName, venueCoachId, partySize) {
-        if (!customerName) {
-            alert("請填客人姓名");
-            return;
-        }
-        if (!venueCoachId) {
-            alert("請選教練");
-            return;
-        }
-        const error = await sendBooking("/admin/venue-bookings", {
-            venue_coach_id: Number(venueCoachId),
-            customer_name: customerName,
-            party_size: partySize,
-            area: "strength",
-            slot_date: TARGET_DATE,
-            slot_start_time: hourStr,
-            slot_number: Number(slotNumber),
-        });
-        if (error) alert(error);
-    }
-
     async function cancelVenueBooking(bookingId) {
         if (!confirm("確定要取消這筆預約嗎？")) return;
         const res = await fetch(`/admin/venue-bookings/${bookingId}/cancel`, { method: "POST" });
-        if (res.ok) {
-            location.reload();
-        } else {
-            alert("取消失敗");
-        }
-    }
-
-    function showPilatesAddForm(hourStr, btn) {
-        const select = document.createElement("select");
-        select.style.fontSize = "11px";
-        select.style.width = "100%";
-        select.innerHTML = '<option value="">選合約約課...</option><option value="trial">＋ 體驗課（不用合約）</option>' +
-            PILATES_CONTRACT_OPTIONS.map(o => `<option value="${o.contract_id}">${o.label}</option>`).join("");
-        select.onchange = () => select.value === "trial" ? openTrial("pilates", null, hourStr, select) : addBooking(select, { contract_id: Number(select.value), slot_date: TARGET_DATE, slot_start_time: hourStr });
-        btn.replaceWith(select);
-        select.focus();
+        if (res.ok) location.reload(); else alert("取消失敗");
     }
 
     // ---- 體驗課 ----
     const TRIAL_COACHES = {{ trial_coaches_json | safe }};
     const TRIAL_FEES = { strength: 500, pilates: 900 };
     let trialCtx = null;
-    function openTrial(area, coachId, hourStr, select) {
-        select.value = "";
+    function openTrial(area, coachId, hourStr) {
         trialCtx = { area, hourStr };
         const dlg = document.getElementById("trial-dlg");
         document.getElementById("trial-title").textContent = `${area === "pilates" ? "皮拉提斯" : "重訓"}體驗課　${TARGET_DATE} ${hourStr.slice(0, 5)}`;
@@ -335,19 +346,24 @@
         document.getElementById("trial-phone").value = "";
         document.getElementById("trial-fee").value = TRIAL_FEES[area];
         document.getElementById("trial-pay").value = "現金";
+        document.getElementById("trial-last5").value = "";
+        syncTrialPay();
         document.getElementById("trial-msg").textContent = "";
         dlg.showModal();
         document.getElementById("trial-name").focus();
     }
+    function syncTrialPay() { document.getElementById("trial-last5-wrap").style.display = document.getElementById("trial-pay").value === "匯款" ? "block" : "none"; }
     async function submitTrial() {
         const name = document.getElementById("trial-name").value.trim();
         const msg = document.getElementById("trial-msg");
         if (!name) { msg.textContent = "請填體驗者姓名"; return; }
+        const last5 = document.getElementById("trial-pay").value === "匯款" ? document.getElementById("trial-last5").value.trim() : "";
+        if (last5 && !/^\d{5}$/.test(last5)) { msg.textContent = "匯款末五碼是 5 位數字，還不知道可以留空"; return; }
         msg.textContent = await sendBooking("/admin/trial-bookings", {
             coach_id: Number(document.getElementById("trial-coach").value), area: trialCtx.area,
             slot_date: TARGET_DATE, slot_start_time: trialCtx.hourStr, customer_name: name,
             customer_phone: document.getElementById("trial-phone").value.trim() || null,
-            payment_method: document.getElementById("trial-pay").value,
+            payment_method: document.getElementById("trial-pay").value, remittance_last5: last5 || null,
             fee: Number(document.getElementById("trial-fee").value || 0),
         }) || "";
     }
@@ -366,6 +382,20 @@
     }
 </script>
 
+<dialog id="book-dlg" class="trial-dlg">
+    <h3 id="book-title">約課</h3>
+    <div id="book-class"><label>學生</label><select id="book-contract" onchange="onContractPick()"></select></div>
+    <div id="book-venue">
+        <label>教練</label><select id="book-vcoach" onchange="onVenueCoach()"></select>
+        <label>學生（選教練後，會列出還有堂數的學生）</label><select id="book-vstudent" data-free onchange="onVenueStudent()"></select>
+        <label>人數</label><select id="book-vsize"><option value="1">1人</option><option value="2">1對2</option></select>
+    </div>
+    <div id="book-msg" style="color:var(--danger); font-weight:700; min-height:20px; margin-top:6px;"></div>
+    <div style="display:flex; gap:10px; justify-content:flex-end;">
+        <button class="btn-sm" onclick="document.getElementById('book-dlg').close()">取消</button>
+        <button class="primary" id="book-submit" onmousedown="event.preventDefault()" onclick="submitBook()">預約</button>
+    </div>
+</dialog>
 <dialog id="trial-dlg" class="trial-dlg">
     <h3 id="trial-title">體驗課</h3>
     <div id="trial-coach-wrap"><label>教練</label><select id="trial-coach"></select></div>
@@ -373,8 +403,9 @@
     <label>電話（選填）</label><input type="tel" id="trial-phone" inputmode="tel" placeholder="09xx-xxx-xxx">
     <div style="display:flex; gap:10px;">
         <div style="flex:1;"><label>體驗費</label><input type="number" id="trial-fee" inputmode="numeric"></div>
-        <div style="flex:1;"><label>付款方式</label><select id="trial-pay"><option>現金</option><option>匯款</option><option>信用卡</option><option>Line Pay</option></select></div>
+        <div style="flex:1;"><label>付款方式</label><select id="trial-pay" onchange="syncTrialPay()"><option>現金</option><option>匯款</option><option>信用卡</option><option>Line Pay</option></select></div>
     </div>
+    <div id="trial-last5-wrap" style="display:none;"><label>匯款末五碼（選填）</label><input type="text" id="trial-last5" inputmode="numeric" maxlength="5" placeholder="5 位數字"></div>
     <p class="hint" style="margin:6px 0 0;">送出後會在當天營收記一筆體驗費</p>
     <div id="trial-msg" style="color:var(--danger); font-weight:700; min-height:20px; margin-top:6px;"></div>
     <div style="display:flex; gap:10px; justify-content:flex-end;">
@@ -385,6 +416,8 @@
 <style>
     .trial-dlg { border: 3px solid var(--ink); border-radius: 18px; box-shadow: 6px 6px 0 var(--ink); padding: 20px 22px; width: min(420px, 92vw); }
     .trial-dlg::backdrop { background: rgba(0,0,0,.35); }
+    /* 視窗裡的搜尋清單直接往下撐開，不會被視窗邊緣切掉 */
+    .trial-dlg .combo-list { position: static; max-height: 34vh; margin: -4px 0 10px; box-shadow: none; }
     .trial-dlg h3 { margin: 0 0 12px; font-size: 18px; }
     .trial-dlg input, .trial-dlg select { width: 100%; margin-bottom: 10px; }
     .grid-trial { background: var(--accent-soft) !important; border-color: var(--accent) !important; }

@@ -45,7 +45,7 @@
     <div class="panel-head">
         <h2 style="margin:0;">平常的課</h2>
         {% if weekly.count %}
-        <select id="weekly-coach" aria-label="選擇教練" style="width:auto; min-width:150px;">
+        <select id="weekly-coach" data-combo aria-label="選擇教練" style="width:auto; min-width:150px;">
             <option value="">全部教練</option>
             {% for name in weekly.coaches %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
         </select>

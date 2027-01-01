@@ -206,8 +206,8 @@ export async function createTrialBooking(db, p) {
   const phone = String(p.customer_phone ?? '').trim() || null;
   try {
     const out = await db.batch([
-      db.prep(`INSERT INTO revenue_details (entry_date, item_category, item_name, coach_id, coach_name, customer_name, content, payment_method, amount, entered_by_id)
-        VALUES (?, 'coaching', ?, ?, ?, ?, ?, ?, ?, ?)`, [p.slot_date, TRIAL_ITEM[area], coach.id, coach.name, name, phone ? `體驗課（電話 ${phone}）` : '體驗課', payment, fee, p.admin_id]),
+      db.prep(`INSERT INTO revenue_details (entry_date, item_category, item_name, coach_id, coach_name, customer_name, content, payment_method, amount, entered_by_id, remittance_last5)
+        VALUES (?, 'coaching', ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [p.slot_date, TRIAL_ITEM[area], coach.id, coach.name, name, phone ? `體驗課（電話 ${phone}）` : '體驗課', payment, fee, p.admin_id, p.remittance_last5 || null]),
       db.prep(`INSERT INTO trial_bookings (coach_id, area, slot_date, slot_start_time, customer_name, customer_phone, fee, revenue_id, created_by_admin_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, last_insert_rowid(), ?) RETURNING *`, [coach.id, area, p.slot_date, p.slot_start_time, name, phone, fee, p.admin_id]),
     ]);
@@ -239,6 +239,17 @@ export const bookingOut = (b) => ({
 });
 
 // ---- 場租 ----
+/** 一樓場租是重訓區，只列重訓合約：沒退費、沒過期、還有堂數 */
+export async function venueStudentsWithSessions(db, today) {
+  return db.all(`SELECT venue_coach_id, coach_name, names, min(size, 2) AS party_size, sum(remaining) AS remaining FROM (
+      SELECT c.id, c.venue_coach_id, v.name AS coach_name, c.total_sessions - c.used_sessions AS remaining,
+        (SELECT group_concat(name, '、') FROM (SELECT m.name FROM contract_members cm JOIN members m ON m.id = cm.member_id WHERE cm.contract_id = c.id ORDER BY m.id)) AS names,
+        (SELECT group_concat(member_id) FROM (SELECT member_id FROM contract_members WHERE contract_id = c.id ORDER BY member_id)) AS ids,
+        (SELECT count(*) FROM contract_members WHERE contract_id = c.id) AS size
+      FROM contracts c JOIN venue_rental_coaches v ON v.id = c.venue_coach_id AND v.is_active = 1
+      WHERE c.course_type = 'strength' AND c.status <> 'refunded' AND c.used_sessions < c.total_sessions AND (c.expiry_date IS NULL OR c.expiry_date >= ?)
+    ) WHERE size > 0 GROUP BY venue_coach_id, ids ORDER BY coach_name, names`, today);
+}
 export async function createVenueBooking(db, p) {
   const area = p.area ?? 'strength';
   if (area !== 'strength') throw new BookingError('場租教練只租一樓重訓區，area 只能是 strength');
