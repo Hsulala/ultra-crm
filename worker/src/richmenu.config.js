@@ -28,6 +28,8 @@ export const richMenuConfig = {
     { key: 'liff_card', label: '會員卡', uri: uri('card') },
     { key: 'liff_booking', label: '預約課程（教練幫學員約課）', uri: uri('booking') },
     { key: 'liff_my_bookings', label: '我的預約（教練）', uri: uri('my-bookings') },
+    { key: 'liff_venue_booking', label: '預約課程（場租教練）', uri: uri('venue-booking') },
+    { key: 'liff_venue_my_bookings', label: '我的預約（場租教練）', uri: uri('venue-my-bookings') },
     { key: 'liff_my_courses', label: '我的課程（接下來的課＋合約與上課日期）', uri: uri('my-courses') },
     { key: 'liff_inbody', label: 'InBody 體測紀錄', uri: uri('inbody') },
     { key: 'liff_inbody_upload', label: 'InBody 上傳（教練）', uri: uri('inbody-upload') },
@@ -47,7 +49,7 @@ export const richMenuConfig = {
     membership: { layout: 'large_2h', areas: [p('liff_card'), p('liff_inbody')] },
     coach: { layout: 'large_1_3', areas: [p('liff_checkin'), p('liff_my_bookings'), p('liff_schedule'), p('liff_booking')] },
     // 教練版建議：把「InBody 上傳（教練）」「我的學員綁定（教練）」也排進去（可在後台選單編輯頁自己調整）
-    venue_coach: { layout: 'compact_2', areas: [p('liff_booking'), p('liff_my_bookings')] },
+    venue_coach: { layout: 'compact_2', areas: [p('liff_venue_booking'), p('liff_venue_my_bookings')] },
     venue_student: { layout: 'compact_2', areas: [p('liff_card'), p('liff_tickets')] },
   },
 

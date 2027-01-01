@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<title>場租預約</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<link rel="stylesheet" href="../shared.css">
+<style>
+    .item { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px dashed var(--rule); }
+    .item:first-child { border-top: 0; }
+    .item b { font: italic 800 24px "Barlow Condensed", sans-serif; color: var(--accent); }
+    .item .who { font-weight: 800; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+    .item .who small { display: block; font-size: 13px; font-weight: 600; color: var(--muted); }
+    .item button { font: inherit; font-size: 14px; font-weight: 700; border: 2px solid var(--ink); border-radius: 999px; background: #fff; padding: 6px 16px; cursor: pointer; color: var(--danger); }
+</style>
+</head>
+<body>
+<div class="page">
+    <div class="header">
+        <span class="eyebrow">MY SCHEDULE</span>
+        <h1>我的預約</h1>
+        <p>今天起預約的場地，依日期排列</p>
+    </div>
+    <div id="message"></div>
+    <a class="card menu-link" href="../venue-booking/">預約課程<span>→</span></a>
+    <div id="content"><div class="loading">載入中...</div></div>
+</div>
+
+<script src="../shared.js?v=2"></script>
+<script>
+    const DEV_LINE_USER_ID = "dev-venue-coach-1"; // 本機開發用：場租教練
+    const AREA_NAMES = { strength: "重訓區", pilates: "皮拉提斯" };
+    const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
+    const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const $ = (id) => document.getElementById(id);
+    function today() { return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10); }
+    function addDays(iso, n) { return new Date(Date.parse(iso + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10); }
+    function dayLabel(iso) { const d = new Date(iso + "T00:00:00Z"); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEK[d.getUTCDay()]}）`; }
+    function showMessage(text, ok) { $("message").innerHTML = text ? `<div class="${ok ? "success-toast" : "error-box"}">${esc(text)}</div>` : ""; window.scrollTo({ top: 0, behavior: "smooth" }); }
+
+    async function cancel(b, btn) {
+        const label = `${b.customer_names.join("、")} ${dayLabel(b.slot_date)} ${b.slot_start_time.slice(0, 5)}`;
+        if (!confirm(`確定要取消這筆預約嗎？\n${label}`)) return;
+        btn.disabled = true;
+        try {
+            if (!await apiFetch(`/api/liff/venue-bookings/${b.area}/${b.id}/cancel`, DEV_LINE_USER_ID, { method: "POST" })) return;
+            showMessage("已取消：" + label, true);
+        } catch (err) { showMessage(err.message); }
+        main();
+    }
+
+    async function main() {
+        const content = $("content");
+        try {
+            const list = await apiFetch("/api/liff/venue-bookings/mine", DEV_LINE_USER_ID);
+            if (!list) return;
+            if (!list.length) {
+                content.innerHTML = `<div class="empty-state"><div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4 M16 2v4 M3 6h18v15H3z M3 10h18"/></svg></div>目前沒有預約</div>`;
+                return;
+            }
+            const days = [...new Set(list.map((b) => b.slot_date))];
+            const tag = (d) => (d === today() ? "　今天" : d === addDays(today(), 1) ? "　明天" : "");
+            content.innerHTML = days.map((d) => `<div class="section-title">${dayLabel(d)}${tag(d)}</div><div class="card">${list.map((b, i) => (b.slot_date !== d ? "" : `
+                <div class="item"><b>${b.slot_start_time.slice(0, 5)}</b>
+                    <div class="who">${esc(b.customer_names.join("、") || "（未填）")}<small>${AREA_NAMES[b.area]}｜1對${b.party_size}</small></div>
+                    ${b.can_cancel ? `<button data-i="${i}">取消</button>` : ""}</div>`)).join("")}</div>`).join("");
+            content.querySelectorAll("[data-i]").forEach((x) => x.addEventListener("click", () => cancel(list[Number(x.dataset.i)], x)));
+        } catch (err) {
+            content.innerHTML = `<div class="error-box">載入失敗：${esc(err.message)}</div>`;
+        }
+    }
+
+    main();
+</script>
+</body>
+</html>

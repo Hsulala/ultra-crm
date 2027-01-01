@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" href="../favicon.png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<title>場租約課</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<link rel="stylesheet" href="../shared.css">
+<style>
+    .search { width: 100%; padding: 10px 14px; border: 2px solid var(--ink); border-radius: 10px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); margin-bottom: 10px; }
+    .pick-list { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; margin-bottom: 4px; }
+    .pick { text-align: left; background: #fff; border: 2px solid var(--ink); border-radius: 12px; padding: 10px 12px; font: inherit; font-size: 15px; cursor: pointer; }
+    .pick:active { background: var(--accent-soft); }
+    .pick .sub, .chosen .sub { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 2px; }
+    .pick .tag { font-size: 11px; font-weight: 800; color: var(--accent); margin-left: 6px; }
+    .chosen { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--accent-soft); border: 2px solid var(--ink); border-radius: 12px; padding: 10px 12px; font-weight: 800; }
+    .chosen button { font: inherit; font-size: 13px; font-weight: 700; border: 2px solid var(--ink); border-radius: 999px; background: #fff; padding: 4px 12px; cursor: pointer; }
+    .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 8px; }
+    .chip { flex: 0 0 auto; min-width: 58px; text-align: center; background: #fff; border: 2px solid var(--ink); border-radius: 12px; padding: 6px 8px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; line-height: 1.3; }
+    .chip small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
+    .chip.on { background: var(--accent); color: #fff; }
+    .chip.on small { color: #fff; }
+    .slots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+    .slot { background: #fff; border: 2px solid var(--ink); border-radius: 10px; padding: 10px 0; font: inherit; font-size: 15px; font-weight: 800; cursor: pointer; }
+    .slot.on { background: var(--accent); color: #fff; }
+    .hint { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 12px; }
+    .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; }
+    .seg button, .size button { font: inherit; font-weight: 800; font-size: 16px; line-height: 1.3; border: 3px solid var(--ink); border-radius: 14px; background: #fff; color: var(--ink); padding: 10px 8px; cursor: pointer; }
+    .seg small, .size small { display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
+    .seg .on, .size .on { background: var(--accent); color: #fff; }
+    .seg .on small, .size .on small { color: #fff; }
+    .size { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    .size button { border-width: 2px; }
+    .slots { grid-template-columns: repeat(3, 1fr); }
+    .slot { color: var(--ink); font-size: 17px; line-height: 1.25; padding: 8px 0; }
+    .slot small { display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
+    .slot.on small { color: #fff; }
+    .slot:disabled { background: #eceae6; color: #8b8984; border-color: #b5b2ac; cursor: not-allowed; }
+    .slot .mine { color: var(--accent); font-weight: 800; }
+    .slot.on .mine { color: #fff; }
+    input[type=tel] { width: 100%; padding: 10px 14px; border: 2px solid var(--ink); border-radius: 10px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); margin-bottom: 14px; }
+    input[type=text] { font-size: 16px; }
+</style>
+</head>
+<body>
+<div class="page">
+    <div class="header">
+        <span class="eyebrow">BOOKING</span>
+        <h1>預約課程</h1>
+        <p id="sub">場租教練專用，幫客人預約場地</p>
+    </div>
+    <div id="message"></div>
+    <div id="content"><div class="loading">載入中...</div></div>
+</div>
+
+<script src="../shared.js?v=2"></script>
+<script>
+    const DEV_LINE_USER_ID = "dev-venue-coach-1"; // 本機開發用：場租教練
+    const AREA_NAMES = { strength: "重訓區", pilates: "皮拉提斯" };
+    const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
+    const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const $ = (id) => document.getElementById(id);
+    function today() { return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10); }
+    function addDays(iso, n) { return new Date(Date.parse(iso + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10); }
+    function dayLabel(iso) { const d = new Date(iso + "T00:00:00Z"); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEK[d.getUTCDay()]}）`; }
+    function showMessage(text, ok) { $("message").innerHTML = text ? `<div class="${ok ? "success-toast" : "error-box"}">${esc(text)}</div>` : ""; window.scrollTo({ top: 0, behavior: "smooth" }); }
+
+    let area = "strength";
+    let contracts = [];
+    let chosen = null;   // 皮拉提斯：選到的票券
+    let size = 1;        // 重訓區：1對1 或 1對2
+    let date = today();
+    let time = "";
+
+    const names = (c) => c.student_names.join("、") || "（未填學生）";
+    // 這次要佔幾個名額：重訓區一組算 1 個；皮拉提斯照機器算，1對2 佔 2 台
+    const units = () => (area === "pilates" ? (chosen ? chosen.units : 1) : 1);
+
+    function render() {
+        $("content").innerHTML = `
+            <div class="seg">
+                <button data-area="strength" class="${area === "strength" ? "on" : ""}">重訓區<small>一樓，每時段 3 組</small></button>
+                <button data-area="pilates" class="${area === "pilates" ? "on" : ""}">皮拉提斯<small>二樓，每時段 4 台</small></button>
+            </div>
+            <div class="card" id="who"></div>
+            <div class="card" id="when"></div>
+            <a class="card menu-link" href="../venue-my-bookings/">我的預約<span>→</span></a>`;
+        document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => {
+            if (area === b.dataset.area) return;
+            area = b.dataset.area; time = ""; $("message").innerHTML = ""; render();
+        }));
+        renderWho();
+        renderWhen();
+    }
+
+    // ---------- 客人 ----------
+    function renderWho() {
+        if (area === "pilates") return renderPicker();
+        $("who").innerHTML = `
+            <label for="name">客人姓名</label><input type="text" id="name" maxlength="40" autocomplete="off">
+            <label for="phone">客人電話（可不填）</label><input type="tel" id="phone" maxlength="20" autocomplete="off">
+            <label>上課人數</label>
+            <div class="size" style="margin-bottom:0"><button data-size="1">1對1</button><button data-size="2">1對2</button></div>`;
+        const paint = () => document.querySelectorAll(".size button").forEach((b) => b.classList.toggle("on", Number(b.dataset.size) === size));
+        document.querySelectorAll(".size button").forEach((b) => b.addEventListener("click", () => { size = Number(b.dataset.size); paint(); }));
+        paint();
+    }
+
+    function info(c) { return `剩 ${c.remaining} 張票，已約 ${c.upcoming} 堂${c.units === 2 ? "｜1對2，佔 2 台" : ""}${c.expiry_date ? `｜${esc(c.expiry_date)} 到期` : ""}`; }
+
+    function renderPicker() {
+        const box = $("who");
+        if (!contracts.length) {
+            box.innerHTML = `<label>學生</label><div class="hint" style="margin:0">目前沒有可以約的學生票券。請先到櫃檯幫學生買票，買好後這裡就會出現。</div>`;
+            return;
+        }
+        if (chosen) {
+            box.innerHTML = `<label>學生</label><div class="chosen"><div>${esc(names(chosen))}<span class="sub">${info(chosen)}</span></div><button id="rechoose">重選</button></div>`;
+            $("rechoose").addEventListener("click", () => { chosen = null; time = ""; renderPicker(); renderWhen(); });
+            return;
+        }
+        box.innerHTML = `<label for="q">學生</label><input class="search" id="q" type="search" placeholder="輸入姓名搜尋" autocomplete="off"><div class="pick-list" id="list"></div>`;
+        const list = () => {
+            const q = $("q").value.trim().toLowerCase();
+            const found = contracts.filter((c) => !q || names(c).toLowerCase().includes(q));
+            $("list").innerHTML = found.slice(0, 30).map((c) => `<button class="pick" data-id="${c.contract_id}">${esc(names(c))}<span class="sub">${info(c)}</span></button>`).join("")
+                + (found.length > 30 ? `<div class="hint" style="margin:0">還有 ${found.length - 30} 位，請輸入姓名縮小範圍</div>` : "")
+                || `<div class="hint" style="margin:0">找不到這位學生</div>`;
+            document.querySelectorAll(".pick").forEach((b) => b.addEventListener("click", () => { chosen = contracts.find((c) => c.contract_id === Number(b.dataset.id)); time = ""; renderPicker(); renderWhen(); }));
+        };
+        $("q").addEventListener("input", list);
+        list();
+    }
+
+    // ---------- 日期與時段 ----------
+    function renderWhen() {
+        const card = $("when");
+        if (area === "pilates" && !chosen) { card.hidden = true; return; }
+        card.hidden = false;
+        const t = today();
+        const chips = Array.from({ length: 7 }, (_, i) => addDays(t, i)).map((d) => `<button class="chip ${d === date ? "on" : ""}" data-d="${d}">${d === t ? "今天" : d === addDays(t, 1) ? "明天" : dayLabel(d).split("（")[0]}<small>週${WEEK[new Date(d + "T00:00:00Z").getUTCDay()]}</small></button>`).join("");
+        card.innerHTML = `
+            <label for="date">日期</label>
+            <div class="chips">${chips}</div>
+            <input type="date" id="date" value="${date}" min="${t}" max="${addDays(t, 90)}">
+            <label>時段</label>
+            <div id="slots" class="slots"></div>
+            <button class="primary" id="submit">送出預約</button>`;
+        const go = (d) => { if (!d) return; date = d; time = ""; renderWhen(); };
+        $("date").addEventListener("change", (e) => go(e.target.value));
+        card.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => go(b.dataset.d)));
+        $("submit").addEventListener("click", submit);
+        loadSlots();
+    }
+
+    let seq = 0;
+    async function loadSlots() {
+        const my = ++seq;
+        const note = (text) => { $("slots").innerHTML = `<div class="hint" style="grid-column:1/-1;margin:0">${esc(text)}</div>`; };
+        note("載入中...");
+        try {
+            const r = await apiFetch(`/api/liff/venue-bookings/slots?date=${date}&area=${area}`, DEV_LINE_USER_ID);
+            if (!r || my !== seq) return;
+            if (!r.slots.length) return note("這天沒有可以約的時段");
+            const unit = area === "pilates" ? "台" : "組";
+            $("slots").innerHTML = r.slots.map((s) => {
+                // 皮拉提斯同一時段一位教練只能約一堂
+                const off = s.left < units() || (area === "pilates" && s.mine > 0);
+                const text = s.mine ? `<span class="mine">你已約${s.mine > 1 ? ` ${s.mine} 組` : ""}</span>${off ? "" : `・剩 ${s.left}`}` : s.left ? `剩 ${s.left} ${unit}` : "已滿";
+                return `<button class="slot ${s.time === time && !off ? "on" : ""}" data-t="${s.time}" ${off ? "disabled" : ""}>${s.time}<small>${text}</small></button>`;
+            }).join("");
+            document.querySelectorAll(".slot").forEach((b) => b.addEventListener("click", () => {
+                time = b.dataset.t;
+                document.querySelectorAll(".slot").forEach((x) => x.classList.toggle("on", x === b));
+            }));
+        } catch (err) {
+            if (my === seq) note("載入失敗：" + err.message);
+        }
+    }
+
+    // ---------- 送出 ----------
+    async function submit() {
+        const btn = $("submit");
+        const name = area === "strength" ? $("name").value.trim() : "";
+        if (area === "strength" && !name) { showMessage("請填客人姓名"); return; }
+        if (!time) { showMessage("請選擇時段"); return; }
+        btn.disabled = true; btn.textContent = "送出中...";
+        try {
+            const when = { slot_date: date, slot_start_time: time };
+            const r = area === "pilates"
+                ? await apiPostAsk("/api/liff/venue-bookings/pilates", DEV_LINE_USER_ID, { contract_id: chosen.contract_id, ...when })
+                : await apiPostAsk("/api/liff/venue-bookings", DEV_LINE_USER_ID, { customer_name: name, customer_phone: $("phone").value.trim() || null, party_size: size, ...when });
+            if (!r) return;
+            showMessage(`已預約：${area === "pilates" ? names(chosen) : name}，${AREA_NAMES[area]} ${dayLabel(r.slot_date)} ${r.slot_start_time.slice(0, 5)}`, true);
+            time = "";
+            if (area === "pilates") { chosen = null; contracts = (await apiFetch("/api/liff/venue-bookings/contracts", DEV_LINE_USER_ID)) || contracts; } else size = 1;
+            renderWho(); renderWhen();
+        } catch (err) {
+            showMessage("預約失敗：" + err.message);
+            time = "";
+            loadSlots();
+        } finally {
+            btn.disabled = false; btn.textContent = "送出預約";
+        }
+    }
+
+    async function main() {
+        try {
+            const me = await apiFetch("/api/liff/me", DEV_LINE_USER_ID);
+            if (!me) return;
+            if (me.role !== "venue_coach") {
+                $("content").innerHTML = me.bound
+                    ? `<div class="error-box">這個功能限場租教練使用</div>`
+                    : `<div class="error-box">請先綁定場租教練身分，綁定碼請找櫃檯拿</div><a class="card menu-link" href="../bind/">前往綁定<span>→</span></a>`;
+                return;
+            }
+            $("sub").textContent = `${me.name}，選場地、客人和時段就可以約`;
+            contracts = (await apiFetch("/api/liff/venue-bookings/contracts", DEV_LINE_USER_ID)) || [];
+            render();
+        } catch (err) {
+            $("content").innerHTML = `<div class="error-box">載入失敗：${esc(err.message)}</div>`;
+        }
+    }
+
+    main();
+</script>
+</body>
+</html>
