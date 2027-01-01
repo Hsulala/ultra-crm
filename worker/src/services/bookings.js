@@ -375,7 +375,7 @@ export async function buildDayGrid(db, date) {
       return { booking_id: b.id, kind: 'booking', status: b.status, coach_id: b.coach_id, label: `${names(s)}／${coachName}${s.length >= 2 ? '(1對2)' : ''}`, students: names(s), coach: coachName };
     });
     for (const t of trials.filter((x) => x.area === 'pilates' && x.slot_start_time === h)) {
-      pilatesCells[h].push({ booking_id: t.id, kind: 'trial', label: `【體驗】${t.customer_name}／${coachNames.get(t.coach_id) ?? '?'}`, students: `【體驗】${t.customer_name}`, coach: coachNames.get(t.coach_id) ?? '?' });
+      pilatesCells[h].push({ booking_id: t.id, kind: 'trial', coach_id: t.coach_id, label: `【體驗】${t.customer_name}／${coachNames.get(t.coach_id) ?? '?'}`, students: `【體驗】${t.customer_name}`, coach: coachNames.get(t.coach_id) ?? '?' });
     }
   }
   return { hours: DAY_GRID_HOURS, columns, venue_columns: venueColumns, pilates_cells: pilatesCells, pilates_contract_options: pilatesOptions };

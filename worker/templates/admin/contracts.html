@@ -125,7 +125,8 @@
         <div style="display:flex; align-items:flex-end;"><button class="primary" type="submit">查詢</button></div>
     </form>
     {% if contracts %}
-    <table>
+    <p class="hint">點一下合約，可以看每堂上課日期、掛上收款或修改合約。</p>
+    <table class="stack compact">
         <tr><th>合約編號</th><th>學員</th><th>教練</th><th>類型</th><th>狀態</th><th>堂數</th><th>購買日期</th><th>最近上課</th></tr>
         {% for c in contracts %}
         <tr class="contract-row" onclick="toggleSessions({{ c.id }})" title="點一下看每堂上課日期">
@@ -192,7 +193,7 @@
 
     function toggleSessions(id) {
         const row = document.getElementById("sessions-" + id);
-        row.style.display = row.style.display === "none" ? "table-row" : "none";
+        row.style.display = row.style.display === "none" ? "" : "none";
     }
 
     function toggleNewStudent() {

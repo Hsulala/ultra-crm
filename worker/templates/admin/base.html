@@ -260,6 +260,28 @@
             .stat-card .value { font-size: 32px; }
         }
 
+        /* 手機：清單表格（table.stack）一筆一張卡片，欄名放在左邊，不用左右滑動 */
+        @media (max-width: 768px) {
+            table.stack, table.stack > tbody, table.stack > tbody > tr { display: block; }
+            table.stack tr.stack-head { display: none; }
+            table.stack > tbody > tr { border: 2.5px solid var(--ink); border-radius: 14px; padding: 6px 14px; margin-bottom: 12px; }
+            table.stack > tbody > tr:last-child { margin-bottom: 0; }
+            table.stack > tbody > tr > td, .panel table.stack:not(.grid-table):not(.wb-table) > tbody > tr > td { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; padding: 9px 0; border-bottom: 1.5px solid var(--rule); white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+            table.stack > tbody > tr > td:last-child { border-bottom: 0 !important; }
+            table.stack > tbody > tr > td:empty { display: none; }
+            table.stack > tbody > tr > td::before { content: attr(data-label); flex: none; margin-right: auto; font-size: 13px; font-weight: 700; color: var(--muted); }
+            table.stack > tbody > tr > td:is(:first-child, [data-label=""], [data-label="操作"])::before { content: none; }
+            table.stack > tbody > tr > td[colspan] { display: block !important; font-size: inherit; font-weight: inherit; }
+            table.stack .btn-sm + .btn-sm { margin-left: 0; }
+            table.stack > tbody > tr > td:first-child { font-size: 16px; font-weight: 800; }
+            table.stack > tbody > tr:hover > td { background: transparent; }
+            /* compact：欄位多、筆數多的清單，兩欄排列，欄名放在上面 */
+            table.stack.compact > tbody > tr:not(.stack-head) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
+            table.stack.compact > tbody > tr > td:not([colspan]) { padding: 5px 0 !important; border-bottom: 0 !important; align-content: flex-start; }
+            table.stack.compact > tbody > tr > td::before { flex: 0 0 100%; font-size: 12px; margin: 0 0 -4px; }
+            table.stack.compact > tbody > tr > td:is(:first-child, [colspan]) { grid-column: 1 / -1; }
+        }
+
         @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
     </style>
 </head>
@@ -269,6 +291,10 @@
         <a class="brand" href="/admin/"><span class="dot">U</span><span>Ultra<i>.</i></span></a>
         <a class="me-chip" href="/admin/me/page" title="我的帳號：改密碼、LINE 登入"><span>{{ current_user.username }}</span><b>{{ current_user.username|first }}</b></a>
     </header>
+    {# 教練也會輪櫃檯，選單跟櫃檯一樣（權限見 routes/admin.js 的 FRONT_DESK） #}
+    {% set desk = current_user.role in ["manager", "front_desk", "coach", "super_admin"] %}
+    {% set is_coach = current_user.role == "coach" %}
+    {% macro members_link(members_active) %}<a href="/admin/members/page" data-key="members" class="{{ members_active }}" title="會員">{{ ico("M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75") }}<span class="label">會員</span></a>{% endmacro %}
     <div class="sidebar-backdrop" onclick="toggleMobileNav()"></div>
     <aside class="sidebar">
         <div class="brand">
@@ -277,24 +303,28 @@
         <button class="collapse-toggle" onclick="toggleSidebarCollapse()" title="收起/展開選單">{{ ico("M11 17l-5-5 5-5 M18 17l-5-5 5-5") }}</button>
         <nav id="side-nav">
             <a href="/admin/" data-key="dashboard" class="{% if active == 'dashboard' %}active{% endif %}" title="總覽">{{ ico("M3 3h7v9H3z M14 3h7v5h-7z M14 12h7v9h-7z M3 16h7v5H3z") }}<span class="label">總覽</span></a>
-            {% if current_user.role in ["manager", "front_desk", "super_admin"] %}
-            <a href="/admin/members/page" data-key="members" class="{% if active == 'members' %}active{% endif %}" title="會員">{{ ico("M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75") }}<span class="label">會員</span></a>
+            {% if is_coach %}
+            <a href="/admin/sales/page" data-key="sales" class="{% if active == 'sales' %}active{% endif %}" title="收款">{{ ico("M6 2l-3 4v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z M3 6h18 M16 10a4 4 0 0 1-8 0") }}<span class="label">收款</span></a>
+            {% else %}
+            {{ members_link('active' if active == 'members' else '') }}
             {% endif %}
-            {% if current_user.role in ["manager", "front_desk", "super_admin"] %}
+            {% if desk %}
             <a href="/admin/contracts/page" data-key="contracts" class="{% if active == 'contracts' %}active{% endif %}" title="合約">{{ ico("M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8 M10 9H8") }}<span class="label">合約</span></a>
             {% endif %}
             <a href="/admin/checkin/page" data-key="checkin" data-short="進館" class="{% if active == 'checkin' %}active{% endif %}" title="進館掃碼">{{ ico("M3 7V5a2 2 0 0 1 2-2h2 M17 3h2a2 2 0 0 1 2 2v2 M21 17v2a2 2 0 0 1-2 2h-2 M7 21H5a2 2 0 0 1-2-2v-2 M7 12h10") }}<span class="label">進館掃碼</span></a>
+            {# 教練手機下方四格：總覽、收款、合約、進館，會員接在後面 #}
+            {% if is_coach %}{{ members_link('active' if active == 'members' else '') }}{% endif %}
             <a href="/admin/inbody/page" data-key="inbody" data-short="InBody" class="{% if active == 'inbody' %}active{% endif %}" title="InBody 體測">{{ ico("M22 12h-4l-3 9L9 3l-3 9H2") }}<span class="label">InBody 體測</span></a>
             {% if current_user.role in ["manager", "super_admin"] %}
             <a href="/admin/revenue/page" data-key="revenue" class="{% if active == 'revenue' %}active{% endif %}" title="營收">{{ ico("M3 3v18h18 M18 17V9 M13 17V5 M8 17v-3") }}<span class="label">營收</span></a>
             {% endif %}
-            {% if current_user.role in ["manager", "front_desk", "super_admin"] %}
+            {% if desk %}
             <a href="/admin/cash/page" data-key="cash" class="{% if active == 'cash' %}active{% endif %}" title="現金對帳">{{ ico("M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2 M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4") }}<span class="label">現金對帳</span></a>
             {% endif %}
-            {% if current_user.role in ["manager", "front_desk", "super_admin"] %}
+            {% if desk %}
             <a href="/admin/schedule/page" data-key="schedule" class="{% if active == 'schedule' %}active{% endif %}" title="排班">{{ ico("M8 2v4 M16 2v4 M3 6h18v15H3z M3 10h18") }}<span class="label">排班</span></a>
             {% endif %}
-            {% if current_user.role in ["manager", "front_desk", "super_admin"] %}
+            {% if desk %}
             <a href="/admin/venue-coaches/page" data-key="venue-coaches" class="{% if active == 'venue-coaches' %}active{% endif %}" title="場租教練">{{ ico("M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z M12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z") }}<span class="label">場租教練</span></a>
             {% endif %}
             {% if features.richmenu and current_user.role in ["manager", "super_admin"] %}
@@ -450,6 +480,14 @@
         sel.addEventListener("combo:refresh", sync);
         sync();
     }
+    // table.stack 在手機變成卡片：把表頭的欄名抄到每一格的 data-label（CSS 拿來當左邊的欄名）
+    document.querySelectorAll("table.stack").forEach((t) => {
+        const head = [...t.rows].find((r) => r.querySelector("th"));
+        if (!head) return;
+        head.classList.add("stack-head");
+        const names = [...head.cells].map((c) => c.textContent.trim());
+        [...t.rows].forEach((r) => { if (r !== head) [...r.cells].forEach((c, i) => { c.dataset.label = names[i] || ""; }); });
+    });
     document.querySelectorAll("select[data-combo]").forEach(enhanceCombo);
     </script>
 </body>

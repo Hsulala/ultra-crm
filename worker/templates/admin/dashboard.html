@@ -68,36 +68,7 @@
 {% if can_work %}
 <div class="panel">
     <h2>今日工作台（{{ today }}）</h2>
-    {% include "admin/_revenue_entry.html" %}
-
-    <div class="wb-grid">
-        <div>
-            <div class="wb-title">現金結帳狀態</div>
-            <div class="wb-shifts">
-                {% for shift in SHIFT_ORDER %}
-                {% set c = shift_status[shift] %}
-                <div class="wb-shift {% if c %}done{% elif shift == current_shift %}now{% endif %}">
-                    <div class="n">{{ SHIFT_LABELS[shift] }}</div>
-                    <div class="s">{% if c %}<span class="pill ok">已結帳</span>{% elif shift == current_shift %}▸ 目前班次，尚未結帳{% else %}<span class="pill idle">尚未結帳</span>{% endif %}</div>
-                </div>
-                {% endfor %}
-            </div>
-            <a href="/admin/cash/page" class="wb-link">前往現金對帳 ›</a>
-        </div>
-        <div>
-            <div class="wb-title">今日收款（共 {{ today_entry_count }} 筆{% if today_entry_count > 8 %}，顯示最新 8 筆{% endif %}）</div>
-            {% if today_entries %}
-            <table class="wb-table">
-                {% for e in today_entries %}
-                <tr><td>{{ e.item_name }}{% if e.payment_kind and e.payment_kind != 'full' %} <span class="wb-cat">{{ {'deposit': '訂金', 'balance': '尾款', 'installment': '分期'}[e.payment_kind] }}</span>{% endif %}<span class="wb-cat">{{ category_labels.get(e.item_category, e.item_category) }}</span></td><td class="r">${{ (e.amount)|fmt0 }}</td><td class="r">{{ e.payment_method }}{% if e.remittance_last5 %}（末五碼 {{ e.remittance_last5 }}）{% endif %}</td></tr>
-                {% endfor %}
-            </table>
-            {% else %}
-            <div class="empty" style="padding:10px 0;">今天還沒有收款紀錄</div>
-            {% endif %}
-            {% if current_user.role in ["manager", "super_admin"] %}<a href="/admin/revenue/page" class="wb-link">看完整營收報表 ›</a>{% endif %}
-        </div>
-    </div>
+    {% include "admin/_workbench.html" %}
 </div>
 {% endif %}
 
@@ -138,7 +109,7 @@
                 {% for booking in col.cells[h] %}
                 <div class="grid-booking{% if booking.kind == 'trial' %} grid-trial{% endif %}{% if booking.status == 'completed' %} grid-done{% elif booking.status == 'no_show' %} grid-absent{% endif %}">
                     {% if booking.status == 'completed' %}✓ {% elif booking.status == 'no_show' %}未到 {% endif %}{{ booking.label }}
-                    {% if booking.status != 'completed' and (can_cancel_all or (booking.kind == 'booking' and my_coach_id and col.coach_id == my_coach_id)) %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
+                    {% if booking.status != 'completed' and (can_cancel_all or (my_coach_id and col.coach_id == my_coach_id)) %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
                 </div>
                 {% endfor %}
                 {% if col.cells[h]|length == 0 %}
@@ -163,7 +134,7 @@
                 {% for booking in pilates_cells[h] %}
                 <div class="grid-booking{% if booking.kind == 'trial' %} grid-trial{% endif %}{% if booking.status == 'completed' %} grid-done{% elif booking.status == 'no_show' %} grid-absent{% endif %}">
                     {% if booking.status == 'completed' %}✓ {% elif booking.status == 'no_show' %}未到 {% endif %}{{ booking.label }}
-                    {% if booking.status != 'completed' and (can_cancel_all or (booking.kind == 'booking' and my_coach_id and booking.coach_id == my_coach_id)) %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
+                    {% if booking.status != 'completed' and (can_cancel_all or (my_coach_id and booking.coach_id == my_coach_id)) %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
                 </div>
                 {% endfor %}
                 <button class="grid-add-btn" onclick="showPilatesAddForm('{{ h|hh }}:00:00', this)">＋</button>
@@ -204,19 +175,6 @@
         .today-card { padding: 16px; border-radius: 20px; margin-bottom: 18px; }
         .tc-time { font-size: 56px; }
     }
-    .wb-grid { display:grid; grid-template-columns: 1fr 1.4fr; gap:24px; margin-top:12px; padding-top:18px; border-top:2.5px solid var(--ink); }
-    .wb-title { font-size:14px; font-weight:800; margin-bottom:8px; }
-    .wb-shifts { display:flex; flex-direction:column; gap:8px; margin-bottom:10px; }
-    .wb-shift { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:7px 14px; background:var(--soft); border:2px solid var(--rule); border-radius:12px; font-size:14px; }
-    .wb-shift.done { border-color:var(--ok); background:var(--ok-bg); }
-    .wb-shift.now { border-color:var(--ink); background:var(--accent-soft); font-weight:700; box-shadow:3px 3px 0 var(--ink); }
-    .wb-shift .s { color:var(--muted); font-size:13px; }
-    .wb-link { font-size:14px; font-weight:800; color:var(--ink); text-decoration:underline; text-decoration-color:var(--accent); text-decoration-thickness:2px; text-underline-offset:4px; }
-    .wb-link:hover { background:var(--accent-soft); }
-    table.wb-table td { padding:6px 4px; font-size:14px; }
-    table.wb-table td.r { text-align:right; white-space:nowrap; }
-    .wb-cat { font-size:12px; font-weight:700; color:#b85a12; background:var(--accent-soft); border:1.5px solid var(--ink); border-radius:999px; padding:0 8px; margin-left:8px; }
-    @media (max-width: 768px) { .wb-grid { grid-template-columns: 1fr; } }
     table.grid-table { border-collapse: separate; border-spacing: 5px; font-size: 12px; table-layout: fixed; margin: -5px; width: calc(100% + 10px); }
     table.grid-table th { border: 0; color: var(--ink); font-size: 14px; font-weight: 800; padding: 4px 4px 8px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: transparent; }
     table.grid-table th span { display: inline-block; margin-top: 3px; padding: 0 9px; border: 1.5px solid var(--ink); border-radius: 999px; background: var(--accent-soft); color: #b85a12; font-size: 11px; font-weight: 700; }

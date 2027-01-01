@@ -99,7 +99,7 @@ test('手機下方分頁列跟著側欄選單；側欄只列這個身分打得�
   await login('nick');
   const coach = (await call('GET', '/admin/')).text;
   assert.match(coach, /<nav class="tabbar" id="tabbar"/);
-  assert.deepEqual(navLinks(coach), ['/admin/', '/admin/checkin/page', '/admin/inbody/page', '/admin/me/page']);
+  assert.deepEqual(navLinks(coach), ['/admin/', '/admin/sales/page', '/admin/contracts/page', '/admin/checkin/page', '/admin/members/page', '/admin/inbody/page', '/admin/cash/page', '/admin/schedule/page', '/admin/venue-coaches/page', '/admin/me/page']);
   for (const path of navLinks(coach)) assert.equal((await call('GET', path)).status, 200, path);
 
   await login('desk');

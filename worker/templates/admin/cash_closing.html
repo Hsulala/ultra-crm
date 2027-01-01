@@ -109,7 +109,7 @@
 <div class="panel">
     <h2>這段時間的現金收款（共 {{ detail.sale_rows|length }} 筆）</h2>
     {% if detail.sale_rows %}
-    <table>
+    <table class="stack compact">
         <tr><th>輸入時間</th><th>品項</th><th>金額</th><th>付款方式</th><th>收款日期</th><th></th></tr>
         {% for row in detail.sale_rows %}
         <tr>
@@ -136,7 +136,7 @@
 <div class="panel">
     <h2>這段時間的現金異動（共 {{ detail.movement_rows|length }} 筆）</h2>
     {% if detail.movement_rows %}
-    <table>
+    <table class="stack compact">
         <tr><th>登記時間</th><th>類型</th><th>金額</th><th>對象</th><th>用途</th><th>登記人</th><th>狀態</th></tr>
         {% for row in detail.movement_rows %}
         {% set m = row.movement %}
