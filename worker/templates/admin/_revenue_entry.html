@@ -33,7 +33,7 @@
     </div>
     <div style="flex:2; min-width:200px; display:none;" id="re-contract-wrap">
         <label>對應合約（尾款／分期必選；訂金如果合約已建立也請選）</label>
-        <select id="re-contract"><option value="">不指定合約</option></select>
+        <select id="re-contract" data-combo><option value="">不指定合約</option></select>
     </div>
     <div style="flex:1; min-width:110px;">
         <label>金額</label>
@@ -50,6 +50,10 @@
     <div style="flex:0 0 130px; min-width:110px; display:none;" id="re-last5-wrap">
         <label>匯款末五碼</label>
         <input type="text" id="re-last5" inputmode="numeric" maxlength="5" placeholder="5 位數字">
+    </div>
+    <div style="flex:2; min-width:180px; display:none;" id="re-note-wrap">
+        <label>匯款備註（選填）</label>
+        <input type="text" id="re-note" maxlength="100" placeholder="例如：媽媽的帳戶匯的、1/3 才入帳">
     </div>
     <div style="display:flex; align-items:flex-end; flex:0 0 auto;">
         <button class="primary" id="re-submit">新增</button>
@@ -125,6 +129,7 @@
         contracts = list;
         contractSel.insertAdjacentHTML("beforeend", list.map((c) =>
             `<option value="${c.id}">#${esc(c.contract_no || c.id)} ${esc(c.students || "")}（應收 ${money(c.due)}・已收 ${money(c.paid)}・未收 ${money(c.unpaid)}）</option>`).join(""));
+        contractSel.dispatchEvent(new Event("combo:refresh"));
     });
     function syncKind() {
         const partial = kindSel.value !== "full";
@@ -139,7 +144,8 @@
     function syncLast5() {
         const on = /匯款|轉帳/.test($("re-payment").value);
         $("re-last5-wrap").style.display = on ? "block" : "none";
-        if (!on) $("re-last5").value = "";
+        $("re-note-wrap").style.display = on ? "block" : "none";
+        if (!on) { $("re-last5").value = ""; $("re-note").value = ""; }
     }
     $("re-payment").addEventListener("input", syncLast5);
     $("re-payment").addEventListener("change", syncLast5);
@@ -251,6 +257,7 @@
             amount: Number($("re-amount").value || 0),
             payment_method: $("re-payment").value.trim(),
             remittance_last5: $("re-last5").value.trim() || null,
+            content: $("re-note").value.trim() || null,
             customer_name: $("re-customer").value.trim() || null,
             payment_kind: kindSel.value,
             contract_id: contractSel.value ? Number(contractSel.value) : null,

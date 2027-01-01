@@ -10,7 +10,7 @@ import { fromCents, money } from '../lib/money.js';
 import { pyDumps, PyFloat } from '../lib/pyjson.js';
 import { render } from '../render.js';
 import { monthAvailabilityAll, SHIFTS as SHIFT_KEYS } from '../services/availability.js';
-import { buildDayGrid, bookingOut, cancelBooking, cancelTrialBooking, cancelVenueBooking, createBooking, createTrialBooking, createVenueBooking, upcomingClasses } from '../services/bookings.js';
+import { buildDayGrid, bookingOut, cancelBooking, cancelTrialBooking, cancelVenueBooking, createBooking, createTrialBooking, createVenueBooking, upcomingClasses, venueStudentsWithSessions } from '../services/bookings.js';
 import { activeContractsForCoach, contractOut, createContract, membersForContract, membersForContracts } from '../services/contracts.js';
 import {
   ADMIN_ROLE_LABELS, ITEM_CATEGORIES, adminAccountOut, assignShift, bindingCodeOut, createAdminAccount, generateBindingCode,
@@ -297,7 +297,8 @@ admin.post('/bookings/:id/cancel', async (c) => {
 // 體驗課：不需要合約，同時記一筆體驗費營收
 admin.post('/trial-bookings', async (c) => {
   const user = await requireRole(c, ...FRONT_DESK);
-  const p = parseBody(await readJson(c), { coach_id: 'int', area: 'str', slot_date: 'date', slot_start_time: 'time', customer_name: 'str', customer_phone: 'str?', payment_method: 'str?', fee: 'float?', allow_past: ['bool', false] });
+  const p = parseBody(await readJson(c), { coach_id: 'int', area: 'str', slot_date: 'date', slot_start_time: 'time', customer_name: 'str', customer_phone: 'str?', payment_method: 'str?', remittance_last5: 'str?', fee: 'float?', allow_past: ['bool', false] });
+  if (p.remittance_last5 && !/^\d{5}$/.test(p.remittance_last5)) fail(400, '匯款末五碼必須是 5 位數字');
   const t = await createTrialBooking(c.get('db'), { ...p, admin_id: user.id, past: pastRule(p) });
   return c.json({ status: 'success', id: t.id });
 });
@@ -776,6 +777,11 @@ admin.post('/schedule/:id/remove', async (c) => {
 admin.get('/venue-coaches/page', async (c) => {
   const user = await requireRole(c, ...FRONT_DESK);
   return render(c, 'admin/venue_coaches.html', { current_user: user, active: 'venue-coaches', coaches: await listVenueCoaches(c.get('db')) });
+});
+// 場租約課選學生：每位場租教練還有堂數的重訓學生（同一組人的合約加總）
+admin.get('/venue-coaches/students', async (c) => {
+  await requireRole(c, ...FRONT_DESK);
+  return c.json(await venueStudentsWithSessions(c.get('db'), taipeiToday()));
 });
 admin.post('/venue-coaches', async (c) => {
   await requireRole(c, ...FRONT_DESK);

@@ -42,7 +42,7 @@
                 <td>{{ e.item_name }}{% if e.payment_kind and e.payment_kind != 'full' %} <span class="pill">{{ {'deposit': '訂金', 'balance': '尾款', 'installment': '分期'}[e.payment_kind] }}</span>{% endif %}</td>
                 <td>{{ e.customer_name or "" }}</td>
                 <td>${{ (e.amount)|fmt0 }}</td>
-                <td>{{ e.payment_method }}{% if e.remittance_last5 %}（末五碼 {{ e.remittance_last5 }}）{% endif %}</td>
+                <td>{{ e.payment_method }}{% if e.remittance_last5 %}（末五碼 {{ e.remittance_last5 }}）{% endif %}{% if e.content and not e.import_batch and '匯款' in e.payment_method %}<br><small style="color:var(--muted); white-space:normal;">{{ e.content }}</small>{% endif %}</td>
                 <td>{% if e.item_category in ['coaching', 'service', 'custom'] %}<button class="btn-sm" onclick="openLink({{ e.id }}, {{ e.contract_id or 'null' }}, '{{ e.payment_kind }}')">{% if e.contract_label %}#{{ e.contract_label }}{% else %}掛合約{% endif %}</button>{% endif %}</td>
                 {% if current_user.role in ["manager", "super_admin"] %}<td><button class="btn-sm danger" onclick="deleteRevenue({{ e.id }}, '{{ e.item_name }}', {{ e.amount }})">刪除</button></td>{% endif %}
             </tr>
@@ -90,7 +90,7 @@
                 <td>{{ e.customer_name or "" }}</td>
                 <td>{{ e.coach_name or "" }}</td>
                 <td>${{ (e.amount)|fmt0 }}</td>
-                <td>{{ e.payment_method }}{% if e.remittance_last5 %}（末五碼 {{ e.remittance_last5 }}）{% endif %}</td>
+                <td>{{ e.payment_method }}{% if e.remittance_last5 %}（末五碼 {{ e.remittance_last5 }}）{% endif %}{% if e.content and not e.import_batch and '匯款' in e.payment_method %}<br><small style="color:var(--muted); white-space:normal;">{{ e.content }}</small>{% endif %}</td>
                 <td>{% if e.item_category in ['coaching', 'service', 'custom'] %}<button class="btn-sm" onclick="openLink({{ e.id }}, {{ e.contract_id or 'null' }}, '{{ e.payment_kind }}')">{% if e.contract_label %}#{{ e.contract_label }}{% else %}掛合約{% endif %}</button>{% endif %}</td>
                 {% if current_user.role in ["manager", "super_admin"] %}<td><button class="btn-sm danger" onclick="deleteRevenue({{ e.id }}, '{{ e.item_name }}', {{ e.amount }})">刪除</button></td>{% endif %}
             </tr>
@@ -115,7 +115,7 @@
     <div style="background:#fff; width:520px; max-width:92vw; padding:24px; border:3px solid var(--ink); border-radius:22px; box-shadow:8px 8px 0 var(--ink);">
         <h2 style="margin:0 0 14px; font-size:17px;">把這筆收款掛到合約</h2>
         <label>合約</label>
-        <select id="link-contract"><option value="">不掛合約</option></select>
+        <select id="link-contract" data-combo><option value="">不掛合約</option></select>
         <label style="margin-top:12px; display:block;">收款類型</label>
         <select id="link-kind">
             <option value="full">全額</option><option value="deposit">訂金</option><option value="balance">尾款</option><option value="installment">分期</option>
@@ -141,6 +141,7 @@
             contractOptionsLoaded = true;
         }
         sel.value = contractId ? String(contractId) : "";
+        sel.dispatchEvent(new Event("combo:refresh"));
         document.getElementById("link-kind").value = kind || "full";
         document.getElementById("link-modal").style.display = "flex";
     }

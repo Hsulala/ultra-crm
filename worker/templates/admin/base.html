@@ -445,10 +445,13 @@
     // 名字等使用者輸入的文字放進 innerHTML 前一律跳脫（姓名裡有 < 或 & 也不會壞掉）
     function escHtml(s) { return String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch])); }
     // 把 <select data-combo> 變成可打字搜尋：原本的 select 留著（隱藏）保存選到的值，其他程式照樣讀 select.value
+    // 選項之後才載入或換掉時，發 combo:refresh 事件。option 的 data-note＝右邊小字；data-keep＝打什麼字都列出來；select 的 data-free＝清單沒有的也能直接用打的字（值是 "new:文字"）
     function enhanceCombo(sel) {
         if (sel.dataset.comboReady) return;
         sel.dataset.comboReady = "1";
-        const opts = [...sel.options].filter((o) => o.value).map((o) => ({ value: o.value, text: o.textContent.trim(), group: o.parentElement.tagName === "OPTGROUP" ? o.parentElement.label : "" }));
+        let opts = [];
+        const load = () => { opts = [...sel.options].filter((o) => o.value).map((o) => ({ value: o.value, text: o.textContent.trim(), keep: "keep" in o.dataset, group: o.dataset.note || (o.parentElement.tagName === "OPTGROUP" ? o.parentElement.label : "") })); };
+        load();
         const placeholder = (sel.options[0] && !sel.options[0].value) ? sel.options[0].textContent.trim() : "輸入關鍵字搜尋";
         const wrap = document.createElement("div"); wrap.className = "combo";
         const input = document.createElement("input"); input.type = "text"; input.placeholder = placeholder; input.title = "可以直接打字搜尋"; input.autocomplete = "off"; input.setAttribute("enterkeyhint", "done");
@@ -459,14 +462,17 @@
         const sync = () => { const o = opts.find((x) => x.value === sel.value); input.value = o ? o.text : ""; };
         function render() {
             const words = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-            shown = opts.filter((o) => words.every((w) => (o.text + " " + o.group).toLowerCase().includes(w))).slice(0, 60);
+            const hit = (o) => words.every((w) => (o.text + " " + o.group).toLowerCase().includes(w));
+            shown = [...opts.filter((o) => !o.keep && hit(o)).slice(0, 60), ...opts.filter((o) => o.keep)];
+            const typed = input.value.trim();
+            if ("free" in sel.dataset && typed && !opts.some((o) => o.text === typed)) shown.push({ value: "new:" + typed, text: typed, group: "清單沒有，直接用這個名字" });
             active = shown.length ? 0 : -1;
             list.innerHTML = shown.length
                 ? shown.map((o, i) => `<div class="combo-item${i === active ? " active" : ""}" data-i="${i}"><span>${escHtml(o.text)}</span>${o.group ? `<small>${escHtml(o.group)}</small>` : ""}</div>`).join("")
                 : `<div class="combo-empty">找不到符合的項目</div>`;
             list.classList.add("open");
         }
-        function pick(o) { sel.value = o ? o.value : ""; sync(); list.classList.remove("open"); sel.dispatchEvent(new Event("change", { bubbles: true })); }
+        function pick(o) { if (o && o.value.startsWith("new:") && !opts.some((x) => x.value === o.value)) { sel.add(new Option(o.text, o.value)); load(); } sel.value = o ? o.value : ""; sync(); list.classList.remove("open"); sel.dispatchEvent(new Event("change", { bubbles: true })); }
         input.addEventListener("focus", () => { input.select(); render(); });
         input.addEventListener("input", () => { if (!input.value.trim()) { sel.value = ""; sel.dispatchEvent(new Event("change", { bubbles: true })); } render(); });
         input.addEventListener("keydown", (e) => {
@@ -476,8 +482,15 @@
             else if (e.key === "Escape") { list.classList.remove("open"); sync(); }
         });
         list.addEventListener("mousedown", (e) => { const el = e.target.closest(".combo-item"); if (el) { e.preventDefault(); pick(shown[+el.dataset.i]); } });
-        input.addEventListener("blur", () => setTimeout(() => { list.classList.remove("open"); sync(); }, 120));
-        sel.addEventListener("combo:refresh", sync);
+        const commit = () => {
+            list.classList.remove("open");
+            // 可以自己打名字的欄位：打完直接點別的地方，也算填好
+            const typed = input.value.trim(); const now = opts.find((x) => x.value === sel.value);
+            if ("free" in sel.dataset && typed && typed !== now?.text) pick(opts.find((x) => x.text === typed) ?? { value: "new:" + typed, text: typed }); else sync();
+        };
+        input.addEventListener("blur", () => setTimeout(commit, 120));
+        sel.addEventListener("combo:commit", commit);
+        sel.addEventListener("combo:refresh", () => { load(); if (document.activeElement === input && input.value.trim() && !sel.value) render(); else sync(); }); // 正在打字就不要清掉
         sync();
     }
     // table.stack 在手機變成卡片：把表頭的欄名抄到每一格的 data-label（CSS 拿來當左邊的欄名）
