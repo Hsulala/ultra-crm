@@ -42,6 +42,16 @@ test('教練可以收款：收款頁有表單，登記後出現在今日收款�
   assert.match((await call('GET', '/admin/sales/page')).text, /今日收款（共 1 筆）[\s\S]*蛋白飲/);
 });
 
+test('教練的總覽也有今日工作台，可以直接收款；看不到營收金額，也不能取消別人的課', async () => {
+  const { sql, call } = await setup();
+  sql.exec(`INSERT INTO bookings (id, coach_id, contract_id, slot_date, slot_start_time, area, status) VALUES (1, 1, 1, '${taipeiToday()}', '10:00:00', 'strength', 'booked'), (2, 2, 2, '${taipeiToday()}', '10:00:00', 'strength', 'booked')`);
+  const home = (await call('GET', '/admin/')).text;
+  assert.match(home, /今日工作台[\s\S]*id="re-submit"[\s\S]*現金結帳狀態[\s\S]*今日收款/);
+  assert.doesNotMatch(home, /今日營收|本月營收|看完整營收報表/);
+  assert.match(home, /cancelBooking\(1\)/);
+  assert.doesNotMatch(home, /cancelBooking\(2\)/);
+});
+
 test('教練可以新增、修改合約，並把收款掛到合約', async () => {
   const { sql, call } = await setup();
   const made = await call('POST', '/admin/contracts', { coach_id: 1, member_ids: [4], purchase_date: '2026-10-01', unit_price: 1200, total_sessions: 20 });
