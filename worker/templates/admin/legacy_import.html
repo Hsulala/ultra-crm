@@ -4,7 +4,7 @@
 <h1 class="page-title">匯入舊資料</h1>
 <p class="page-hint">
     只有超級管理者看得到這頁。把舊的「課堂報表」「銷售總表」轉好的匯入檔（bundle.json）放進來，
-    先按「試跑」看數字，確認無誤再正式匯入。試跑不會寫進任何資料。
+    先按「試跑」看數字，確認無誤再正式匯入。試跑不會寫進任何資料。平常只要用「補上新資料」。
 </p>
 
 <div class="panel">
@@ -13,6 +13,31 @@
     {% if current.imported %}已匯入過：{% for b in current.imported %}{{ b }} {% endfor %}{% else %}尚未匯入舊資料。{% endif %}</p>
 </div>
 
+<div class="panel">
+    <h2>補上新資料</h2>
+    <p class="page-hint">只補系統還沒有的合約、上課紀錄、營收和會籍，現有資料不會被覆蓋或刪除。選好匯入檔先按「試跑」，看過數字再按「正式匯入」。</p>
+    <div id="sync-msg" class="msg"></div>
+    <div class="form-row">
+        <div>
+            <label>匯入檔</label>
+            <input type="file" id="s-file" accept=".json,.gz,application/json">
+        </div>
+        <div style="display:flex; align-items:flex-end; gap:8px;">
+            <button class="primary" id="s-dry">試跑</button>
+            <button id="s-commit" style="display:none">正式匯入</button>
+        </div>
+    </div>
+    <div id="sync-report" style="display:none">
+        <table id="sync-table"></table>
+        <h2 style="margin-top:18px">每個月補了什麼</h2>
+        <div class="table-scroll" style="overflow-x:auto"><table id="sync-months"></table></div>
+        <h2 style="margin-top:18px">沒有自動匯入、或需要看一下的（<span id="sync-review-count">0</span> 筆）</h2>
+        <div class="table-scroll" style="overflow-x:auto"><table id="sync-review"></table></div>
+    </div>
+</div>
+
+<details>
+<summary style="cursor:pointer; margin:18px 0;">進階：整批重新匯入（第一次匯入用，可能會清除資料）</summary>
 <div class="panel">
     <h2>上傳匯入檔</h2>
     <div id="run-msg" class="msg"></div>
@@ -45,6 +70,77 @@
     <h2 style="margin-top:18px">需要人工確認的地方（<span id="issue-count">0</span> 筆）</h2>
     <table id="issue-table"></table>
 </div>
+</details>
+
+<script type="module">
+    import { buildPlan } from "/static/legacy-sync.mjs";
+    const $ = (id) => document.getElementById(id);
+    const nf = (n) => Number(n).toLocaleString("zh-TW");
+    const cells = (tag, list) => { const tr = document.createElement("tr"); for (const v of list) { const td = document.createElement(tag); td.textContent = v; tr.append(td); } return tr; };
+    const fill = (id, head, rows) => $(id).replaceChildren(...(head ? [cells("th", head)] : []), ...rows.map((r) => cells("td", r)));
+    const say = (text, kind = "") => { const m = $("sync-msg"); m.className = "msg " + kind; m.style.display = "block"; m.textContent = text; };
+    let plan = null;
+
+    async function getJson(url, options) {
+        const res = await fetch(url, options);
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok || res.redirected) throw new Error(typeof body.detail === "string" ? body.detail : "連線失敗，請重新登入後再試");
+        return body;
+    }
+    async function readBundle(file) {
+        const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+        const gz = head[0] === 0x1f && head[1] === 0x8b;
+        return JSON.parse(await new Response(gz ? file.stream().pipeThrough(new DecompressionStream("gzip")) : file).text());
+    }
+    async function snapshot(since) {
+        const base = "/admin/legacy-sync/snapshot/";
+        const snap = { marks: await getJson(base + "marks") };
+        for (const part of ["contracts", "members", "venue_coaches"]) snap[part] = await getJson(base + part);
+        snap.revenue = await getJson(base + "revenue?since=" + since);
+        snap.sessions = [];
+        for (let after = 0; after !== null;) { const page = await getJson(base + "sessions?after=" + after); for (const r of page.rows) snap.sessions.push(r); after = page.next; }
+        return snap;
+    }
+
+    $("s-file").addEventListener("change", () => { plan = null; $("s-commit").style.display = "none"; });
+    $("s-dry").addEventListener("click", async () => {
+        const file = $("s-file").files[0];
+        plan = null; $("s-commit").style.display = "none";
+        if (!file) return say("請先選擇匯入檔", "error");
+        $("s-dry").disabled = true; say("比對中，大約需要半分鐘…");
+        try {
+            const bundle = await readBundle(file);
+            const first = (bundle.revenue ?? []).reduce((a, r) => (r.entry_date < a ? r.entry_date : a), "9999-12-31");
+            const { plan: p, report: r } = buildPlan(bundle, await snapshot(first), "{{ today }}");
+            fill("sync-table", null, [
+                ["系統目前的上課紀錄到", r.last_session ?? "沒有資料"], ["系統目前的營收到", r.last_revenue ?? "沒有資料"],
+                ["要補的合約", nf(r.contracts) + " 份"], ["要補的上課紀錄", nf(r.sessions) + " 堂"], ["要補的營收", nf(r.revenue) + " 筆，共 " + nf(r.revenue_sum) + " 元"],
+                ["新學員", nf(r.students) + " 位"], ["新場租教練", r.venue_coaches.length ? r.venue_coaches.join("、") : "沒有"],
+                ["會籍要更新的會員", nf(r.memberships) + " 位"], ["改成已退費的合約", nf(r.refunded) + " 份"],
+            ]);
+            fill("sync-months", ["月份", "系統已有堂數", "要補堂數", "系統已有營收", "要補營收"], Object.entries(r.monthly).filter(([k, m]) => m.add_sessions || m.add_revenue || k >= first.slice(0, 7))
+                .map(([k, m]) => [k, nf(m.have_sessions), nf(m.add_sessions), nf(m.have_amount) + "（" + nf(m.have_revenue) + " 筆）", nf(m.add_amount) + "（" + nf(m.add_revenue) + " 筆）"]));
+            $("sync-review-count").textContent = nf(r.review.length);
+            fill("sync-review", ["位置", "情況", "內容"], r.review.map((i) => [i.where, i.kind, i.value]));
+            $("sync-report").style.display = "block";
+            window.syncReport = r;
+            const any = r.contracts + r.sessions + r.revenue + r.refunded > 0;
+            say(any ? "試跑完成，資料還沒有寫入。" : "系統已經是最新的，沒有要補的資料。", "ok");
+            if (any) { plan = p; $("s-commit").style.display = ""; }
+        } catch (error) { say(error.message, "error"); }
+        $("s-dry").disabled = false;
+    });
+    $("s-commit").addEventListener("click", async () => {
+        if (!plan || !confirm("確定要把試跑列出的資料寫進系統嗎？")) return;
+        $("s-commit").disabled = true; say("匯入中，請不要關閉頁面…");
+        try {
+            const d = await getJson("/admin/legacy-sync", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(plan) });
+            say(`已匯入：合約 ${nf(d.contracts)} 份、上課紀錄 ${nf(d.sessions)} 堂、營收 ${nf(d.revenue)} 筆（${nf(d.revenue_sum)} 元）、新學員 ${nf(d.students)} 位（批次 ${d.batch}）。`, "ok");
+            plan = null; $("s-commit").style.display = "none";
+        } catch (error) { say(error.message, "error"); }
+        $("s-commit").disabled = false;
+    });
+</script>
 
 <script>
     function fmt(n) { return Number(n).toLocaleString("zh-TW"); }
