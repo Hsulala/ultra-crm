@@ -129,6 +129,7 @@
     const SCHEDULE_BY_DAY = {{ schedule_by_day_json | safe }};
     const COACHES = {{ coaches_json | safe }};
     const STAFF = {{ staff_json | safe }};
+    const STAFF_NAMES = {{ staff_names_json | safe }}; // 排過班、但沒有後台帳號的人
     const AVAILABILITY = {{ availability_json | safe }}; // 教練自己填的：{ 日期: { 班別: [可以上班的教練] } }
     const SHIFTS = [
         { value: "morning", label: "早班 09:00-13:00" },
@@ -156,7 +157,7 @@
             const shiftEntries = entries.filter(e => e.shift === s.value);
             const chips = shiftEntries.map(e => `
                 <div class="cal-entry ${e.status === 'published' ? 'published' : 'draft'}" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                    <span>${e.assignee}</span>
+                    <span>${escHtml(e.assignee)}</span>
                     <span style="cursor:pointer; font-weight:700; padding:0 4px;" onclick="removeEntry(${e.id})">×</span>
                 </div>
             `).join("") || '<div style="color:var(--muted); font-size:12px; margin-bottom:6px; padding-left:4px;">尚未排班</div>';
@@ -176,7 +177,9 @@
                         <div>
                             <select id="add-staff-${s.value}">
                                 <option value="">＋ 新增櫃檯/人員...</option>
-                                ${STAFF.map(a => `<option value="${a.id}">${a.name}</option>`).join("")}
+                                ${STAFF_NAMES.map(n => `<option value="name:${escHtml(n)}">${escHtml(n)}</option>`).join("")}
+                                ${STAFF.map(a => `<option value="${a.id}">${escHtml(a.name)}</option>`).join("")}
+                                <option value="other">其他人（輸入名字）</option>
                             </select>
                         </div>
                     </div>
@@ -194,7 +197,11 @@
                 if (ev.target.value) addEntry(s.value, { coach_id: Number(ev.target.value) });
             };
             document.getElementById(`add-staff-${s.value}`).onchange = (ev) => {
-                if (ev.target.value) addEntry(s.value, { admin_user_id: Number(ev.target.value) });
+                const v = ev.target.value;
+                if (!v) return;
+                if (v !== "other" && !v.startsWith("name:")) { addEntry(s.value, { admin_user_id: Number(v) }); return; }
+                const name = v === "other" ? (prompt("人員姓名") || "").trim() : v.slice(5);
+                if (name) addEntry(s.value, { staff_name: name }); else ev.target.value = "";
             };
         });
     }

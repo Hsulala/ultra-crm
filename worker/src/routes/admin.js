@@ -665,7 +665,7 @@ admin.get('/schedule/page', async (c) => {
   const adminNames = new Map((await db.all('SELECT id, username FROM admin_users WHERE is_active = 1')).map((a) => [a.id, a.username]));
   const byDay = {};
   for (const e of entries) {
-    const assignee = e.coach_id ? coachNames.get(e.coach_id) : adminNames.get(e.admin_user_id);
+    const assignee = e.staff_name ?? (e.coach_id ? coachNames.get(e.coach_id) : adminNames.get(e.admin_user_id));
     (byDay[e.work_date] ??= []).push({ id: e.id, shift_short: SHIFT_SHORT[e.shift] ?? e.shift, shift: e.shift, assignee: assignee || '未知', coach_id: e.coach_id, admin_user_id: e.admin_user_id, status: e.status });
   }
   for (const list of Object.values(byDay)) list.sort((a, b) => (SHIFT_ORDER.includes(a.shift) ? SHIFT_ORDER.indexOf(a.shift) : 99) - (SHIFT_ORDER.includes(b.shift) ? SHIFT_ORDER.indexOf(b.shift) : 99));
@@ -685,6 +685,7 @@ admin.get('/schedule/page', async (c) => {
     current_user: user, active: 'schedule', today, year, month, weeks, coaches,
     prev_year: month === 1 ? year - 1 : year, prev_month: month === 1 ? 12 : month - 1, next_year: month === 12 ? year + 1 : year, next_month: month === 12 ? 1 : month + 1,
     schedule_by_day_json: pyDumps(byDay), coaches_json: pyDumps(coaches.map((x) => ({ id: x.id, name: x.name }))), staff_json: pyDumps(staff.map((a) => ({ id: a.id, name: a.username }))),
+    staff_names_json: pyDumps((await db.all('SELECT DISTINCT staff_name FROM schedules WHERE staff_name IS NOT NULL ORDER BY staff_name')).map((r) => r.staff_name)),
   });
 });
 // 平常的課（每週固定時段）
@@ -726,11 +727,11 @@ admin.get('/day/print', async (c) => {
   const date = d || taipeiToday();
   const grid = await buildDayGrid(db, date);
   const adminNames = new Map((await db.all('SELECT id, username FROM admin_users')).map((a) => [a.id, a.username]));
-  const staffRows = await db.all('SELECT shift, admin_user_id FROM schedules WHERE work_date = ? AND admin_user_id IS NOT NULL ORDER BY id', date);
+  const staffRows = await db.all('SELECT shift, admin_user_id, staff_name FROM schedules WHERE work_date = ? AND coach_id IS NULL ORDER BY id', date);
   const shiftRows = await db.all('SELECT shift, coach_id FROM schedules WHERE work_date = ? AND coach_id IS NOT NULL ORDER BY id', date);
   const coachShifts = grid.columns.map((col) => ({ name: col.coach_name, shifts: SHIFT_KEYS.map((k) => shiftRows.some((r) => r.coach_id === col.coach_id && r.shift === k)) }))
     .filter((x) => x.shifts.some(Boolean));
-  const staffShifts = SHIFT_KEYS.map((k) => staffRows.filter((r) => r.shift === k).map((r) => adminNames.get(r.admin_user_id) ?? '?'));
+  const staffShifts = SHIFT_KEYS.map((k) => staffRows.filter((r) => r.shift === k).map((r) => r.staff_name ?? adminNames.get(r.admin_user_id) ?? '?'));
   const lessons = [];
   const push = (hour, area, coach, students, cell) => lessons.push({
     time: hour.slice(0, 5), area, coach, students,
@@ -758,7 +759,7 @@ admin.get('/schedule', async (c) => {
 });
 admin.post('/schedule', async (c) => {
   await requireRole(c, 'manager');
-  const p = parseBody(await readJson(c), { work_date: 'date', shift: 'str', coach_id: 'int?', admin_user_id: 'int?' });
+  const p = parseBody(await readJson(c), { work_date: 'date', shift: 'str', coach_id: 'int?', admin_user_id: 'int?', staff_name: 'str?' });
   return c.json(scheduleOut(await assignShift(c.get('db'), p)));
 });
 admin.post('/schedule/publish', async (c) => {
