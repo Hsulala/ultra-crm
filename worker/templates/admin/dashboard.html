@@ -65,12 +65,10 @@
     {% endif %}
 </div>
 
-{% if can_work %}
 <div class="panel">
     <h2>今日工作台（{{ today }}）</h2>
     {% include "admin/_workbench.html" %}
 </div>
-{% endif %}
 
 <div class="panel" id="day-grid">
     <div class="panel-head">

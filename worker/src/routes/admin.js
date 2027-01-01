@@ -138,7 +138,7 @@ admin.post('/me/line/unbind', async (c) => {
 });
 
 // ---------- 收款 ----------
-// 收款表單＋現金結帳狀態＋今日收款：總覽的「今日工作台」和教練的「收款」頁共用
+// 收款表單＋現金結帳狀態＋今日收款：總覽的「今日工作台」（每個角色都有）和教練的「收款」頁共用
 async function workbenchData(db, today, limit) {
   const [entries, itemsJs, payments, shiftStatus] = await Promise.all([
     db.all('SELECT * FROM revenue_details WHERE entry_date = ? ORDER BY id DESC', today), itemsJson(db), paymentMethodSuggestions(db), cash.dayStatus(db, today),
@@ -149,7 +149,7 @@ async function workbenchData(db, today, limit) {
     category_labels: CATEGORY_LABELS, shift_status: shiftStatus, current_shift: cash.currentShift(),
   };
 }
-// 教練的總覽以課表為主，收款放在獨立一頁（手機下方分頁列直接點）
+// 只有收款的一頁：教練手機下方分頁列直接點（總覽也有同一個工作台）
 admin.get('/sales/page', async (c) => {
   const user = await requireRole(c, ...FRONT_DESK);
   return render(c, 'admin/sales.html', { current_user: user, active: 'sales', ...await workbenchData(c.get('db'), taipeiToday(), 50) });
@@ -164,8 +164,6 @@ export async function dashboard(c) {
   if (d !== undefined && d !== '' && !isDate(d)) fail(500, 'Internal Server Error');
   const target = d ? d : today;
   const p = taipeiParts(nowMs());
-  // 教練的收款在「收款」頁，總覽不放工作台
-  const canWork = ['manager', 'front_desk', 'super_admin'].includes(user.role);
   // 營收金額跟營收報表同一個規則，只有店長以上看得到（櫃台結帳前也不該先知道應有現金，見現金對帳頁）
   const seesRevenue = ['manager', 'super_admin'].includes(user.role);
   // 彼此無關的查詢同時送出
@@ -177,7 +175,7 @@ export async function dashboard(c) {
     seesRevenue ? db.value(`SELECT coalesce(CAST(round(sum(amount * 100)) AS INTEGER), 0) FROM revenue_details WHERE entry_date = ? AND ${cash.IS_CASH_SQL}`, today) : null,
     buildDayGrid(db, target),
     db.all('SELECT id, name FROM venue_rental_coaches WHERE is_active = 1 ORDER BY name, id'),
-    canWork ? workbenchData(db, today, 8) : null,
+    workbenchData(db, today, 8),
     db.value('SELECT count(DISTINCT member_id) FROM checkins WHERE visit_date = ?', today),
   ]);
   const todayBookings = Number(courseCount) + Number(venueCount);
@@ -191,9 +189,9 @@ export async function dashboard(c) {
   const contractOptions = Object.fromEntries(grid.columns.map((col) => [String(col.coach_id), col.contract_options]));
   const venueOptions = venueRows.map((v) => ({ id: v.id, name: v.name }));
   return render(c, 'admin/dashboard.html', {
-    current_user: user, active: 'dashboard', can_work: canWork, ...bench, today_card: todayCard,
+    current_user: user, active: 'dashboard', ...bench, today_card: todayCard,
     revenue: seesRevenue ? { today: daily.total, month: monthly.total, today_cash: Number(cashCents) / 100 } : null, today_booking_count: todayBookings,
-    can_cancel_all: canWork, my_coach_id: user.role === 'coach' ? user.linked_member_id : null,
+    can_cancel_all: user.role !== 'coach', my_coach_id: user.role === 'coach' ? user.linked_member_id : null,
     target_date: target, prev_date: addDays(target, -1), next_date: addDays(target, 1), is_today: target === today,
     hours: grid.hours, columns: grid.columns, venue_columns: grid.venue_columns, pilates_cells: grid.pilates_cells,
     contract_options_json: pyDumps(contractOptions), venue_coach_options_json: pyDumps(venueOptions), pilates_contract_options_json: pyDumps(grid.pilates_contract_options), trial_coaches_json: pyDumps(grid.columns.map((col) => ({ id: col.coach_id, name: col.coach_name }))),
