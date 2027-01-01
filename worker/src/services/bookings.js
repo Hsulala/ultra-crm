@@ -307,7 +307,7 @@ export async function buildDayGrid(db, date) {
   // 可以約課的合約：進行中＋FREE（贈送的堂數），還有剩餘堂數
   const RELEVANT = `SELECT id FROM contracts WHERE status IN ('active', 'free') AND total_sessions > used_sessions AND (course_type = 'pilates' OR (course_type = 'strength' AND coach_id IN (${ACTIVE_COACHES})))
     UNION SELECT contract_id FROM bookings WHERE slot_date = ?1 AND status <> 'cancelled'`;
-  const [coaches, schedules, bookings, contracts, studentRows, venueRows, venueBookings, trials] = await db.many([
+  const [coaches, schedules, bookings, contracts, studentRows, venueRows, venueBookings, trials, sheetRows] = await db.many([
     ["SELECT * FROM members WHERE role = 'coach' AND is_active = 1 ORDER BY id"],
     ['SELECT * FROM schedules WHERE work_date = ? AND coach_id IS NOT NULL ORDER BY id', date],
     ["SELECT * FROM bookings WHERE slot_date = ? AND status <> 'cancelled' ORDER BY slot_start_time, id", date],
@@ -316,7 +316,15 @@ export async function buildDayGrid(db, date) {
     ['SELECT id, name FROM venue_rental_coaches'],
     ["SELECT * FROM venue_bookings WHERE slot_date = ? AND status = 'booked' ORDER BY slot_start_time, id", date],
     ["SELECT * FROM trial_bookings WHERE slot_date = ? AND status = 'booked' ORDER BY slot_start_time, id", date],
+    ['SELECT * FROM schedule_classes WHERE class_date = ? ORDER BY start_time, id', date],
   ]);
+  // 館方班表匯入的課（只供查看）。同一位教練／同一個檔期那個時段已經有系統的預約，就只顯示系統的
+  const sheetHour = (s) => `${pad(s.hour)}:00:00`;
+  const sheetAt = (h, test) => sheetRows.filter((s) => sheetHour(s) === h && test(s)).map((s) => {
+    const students = `${s.start_time === `${pad(s.hour)}:00` ? '' : `${s.start_time} `}${s.students}`;
+    return { booking_id: s.id, kind: 'sheet', students, name: s.coach_name };
+  });
+  const coachBusy = (coachId, h) => bookings.some((b) => b.coach_id === coachId && b.slot_start_time === h) || trials.some((t) => t.coach_id === coachId && t.slot_start_time === h);
   const shiftsByCoach = new Map();
   for (const s of schedules) { if (!shiftsByCoach.has(s.coach_id)) shiftsByCoach.set(s.coach_id, []); shiftsByCoach.get(s.coach_id).push(s.shift); }
   const strength = new Map();
@@ -338,6 +346,7 @@ export async function buildDayGrid(db, date) {
       cells[h] = [
         ...(strength.get(`${coach.id}|${h}`) ?? []).map((b) => ({ booking_id: b.id, kind: 'booking', status: b.status, label: names(students(b.contract_id)), students: names(students(b.contract_id)) })),
         ...trials.filter((t) => t.area === 'strength' && t.coach_id === coach.id && t.slot_start_time === h).map((t) => ({ booking_id: t.id, kind: 'trial', label: `【體驗】${t.customer_name}`, students: `【體驗】${t.customer_name}` })),
+        ...(coachBusy(coach.id, h) ? [] : sheetAt(h, (s) => s.coach_id === coach.id && s.area === 'strength').map((s) => ({ ...s, label: s.students }))),
       ];
     }
     return {
@@ -359,6 +368,7 @@ export async function buildDayGrid(db, date) {
         venue_coach_id: vb.venue_coach_id,
         students: `${vb.customer_name}${vb.party_size === 2 ? '(1對2)' : ''}`, coach: `${venueNames.get(vb.venue_coach_id) ?? '?'}（場租）`,
       }));
+      if (!cells[h].length) cells[h] = sheetAt(h, (s) => s.sheet === `場租${slot}`).map((s) => ({ ...s, label: s.name ? `${s.students}／${s.name}` : s.students, coach: `${s.name ?? '?'}（場租）` }));
     }
     return { slot_number: slot, cells };
   });
@@ -378,6 +388,7 @@ export async function buildDayGrid(db, date) {
     for (const t of trials.filter((x) => x.area === 'pilates' && x.slot_start_time === h)) {
       pilatesCells[h].push({ booking_id: t.id, kind: 'trial', coach_id: t.coach_id, label: `【體驗】${t.customer_name}／${coachNames.get(t.coach_id) ?? '?'}`, students: `【體驗】${t.customer_name}`, coach: coachNames.get(t.coach_id) ?? '?' });
     }
+    for (const s of sheetAt(h, (x) => x.area === 'pilates' && !x.sheet.startsWith('場租') && !(x.coach_id != null && coachBusy(x.coach_id, h)))) pilatesCells[h].push({ ...s, label: s.name ? `${s.students}／${s.name}` : s.students, coach: s.name ?? '?' });
   }
   return { hours: DAY_GRID_HOURS, columns, venue_columns: venueColumns, pilates_cells: pilatesCells, pilates_contract_options: pilatesOptions };
 }
