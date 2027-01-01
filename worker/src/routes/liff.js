@@ -5,7 +5,7 @@ import { HttpError, fail, parseBody, queryParam, readJson } from '../lib/http.js
 import { replyMessages, verifySignature } from '../lib/line.js';
 import { CONTACT_KEYWORD, contactFlex } from '../lib/contact.js';
 import { taipeiToday } from '../lib/time.js';
-import { bookNextWeek, bookingOut, cancelBooking, checkNotStarted, rescheduleBooking, bookingsForCoach, contractUnitCount, createRecurringBookings, createVenueBooking, venueBookingOut } from '../services/bookings.js';
+import { bookNextWeek, bookingOut, cancelBooking, checkNotStarted, rescheduleBooking, bookingsForCoach, contractUnitCount, createRecurringBookings, venueBookingOut } from '../services/bookings.js';
 import { availableSlots, getPattern, monthAvailability, setPattern } from '../services/availability.js';
 import { activeContractsForCoach, contractsForMember, membersForContract, membersForContracts } from '../services/contracts.js';
 import { cardToken, membershipActive, visitSummary } from '../services/checkins.js';
@@ -14,6 +14,7 @@ import { FIELDS, checkImage, cleanValues, coachPickList, coachSettings, createRe
 import { fileLinks } from './inbody.js';
 import { sessionsOfContract, setSignin, signinList, venueTicketSummary } from '../services/signin.js';
 import { coachStudents, isCoachStudent, linkProfileToMember, profileOf, profileOut, registerProfile, trialsForProfile } from '../services/profiles.js';
+import { bookGym, bookPilates, cancelOwn, venueBookingsOf, venueContracts, venueSlots } from '../services/venueBooking.js';
 import { MEMBER_KIND_SQL, bindingCodeOut, expireStaleCodes, generateBindingCode, memberKind, publishedSchedule, redeemBindingCode, scheduleOut, submitUnavailability } from '../services/people.js';
 
 export const liff = new Hono();
@@ -340,12 +341,37 @@ liff.get('/schedule', async (c) => {
   return c.json((await publishedSchedule(c.get('db'), year, month)).map(scheduleOut));
 });
 
+// ---------- 場租教練：獨立的約課入口（店內教練、會員都進不來）----------
+liff.get('/venue-bookings/slots', async (c) => {
+  const coach = await currentVenueCoach(c);
+  const date = queryParam(c, 'date', 'date');
+  if (date === null) fail(422, [{ type: 'missing', loc: ['query', 'date'], msg: 'Field required', input: null }]);
+  return c.json(await venueSlots(c.get('db'), coach.id, { date, area: queryParam(c, 'area', 'str', 'strength') }));
+});
+liff.get('/venue-bookings/contracts', async (c) => {
+  const coach = await currentVenueCoach(c);
+  return c.json(await venueContracts(c.get('db'), coach.id));
+});
+liff.get('/venue-bookings/mine', async (c) => {
+  const coach = await currentVenueCoach(c);
+  return c.json(await venueBookingsOf(c.get('db'), coach.id));
+});
+// 一樓重訓區：客人留姓名就好
 liff.post('/venue-bookings', async (c) => {
   const coach = await currentVenueCoach(c);
   const p = parseBody(await readJson(c), { customer_name: 'str', customer_phone: 'str?', party_size: ['int', 1], slot_date: 'date', slot_start_time: 'time', area: ['str', 'strength'] });
-  checkNotStarted(p.slot_date, p.slot_start_time);
-  const b = await createVenueBooking(c.get('db'), { ...p, venue_coach_id: coach.id, slot_number: null });
-  return c.json(venueBookingOut(b));
+  return c.json(venueBookingOut(await bookGym(c.get('db'), coach.id, p)));
+});
+// 二樓皮拉提斯：用自己學生的票券約
+liff.post('/venue-bookings/pilates', async (c) => {
+  const coach = await currentVenueCoach(c);
+  const p = parseBody(await readJson(c), { contract_id: 'int', slot_date: 'date', slot_start_time: 'time', allow_over: ['bool', false] });
+  return c.json(bookingOut(await bookPilates(c.get('db'), coach.id, p)));
+});
+liff.post('/venue-bookings/:area/:id/cancel', async (c) => {
+  const coach = await currentVenueCoach(c);
+  await cancelOwn(c.get('db'), coach.id, { area: c.req.param('area'), id: Number(c.req.param('id')) });
+  return c.json({ status: 'success' });
 });
 
 // ---------- LINE webhook：目前只驗簽（事件處理尚未實作，與原本相同）----------

@@ -13,6 +13,7 @@ export const DAY_GRID_HOURS = Array.from({ length: 14 }, (_, i) => `${pad(8 + i)
 const SHIFT_SHORT_LABELS = { morning: '早', afternoon: '中', evening: '晚' };
 export const PILATES_CAPACITY = 4;
 const VENUE_SLOT_NUMBERS = [1, 2, 3];
+export const VENUE_CAPACITY = VENUE_SLOT_NUMBERS.length;
 
 /** 過去的日期：past = 'block' 不能約、'ask' 要再確認（後台補登）、'allow' 已確認。今天稍早的時段可以約（上完課才補約，好簽到扣堂） */
 export function checkPast(slotDate, past = 'block') {
