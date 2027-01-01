@@ -105,9 +105,9 @@
             {% for col in columns %}
             <td class="grid-cell" id="cell-{{ col.coach_id }}-{{ h|hh }}">
                 {% for booking in col.cells[h] %}
-                <div class="grid-booking{% if booking.kind == 'trial' %} grid-trial{% endif %}{% if booking.status == 'completed' %} grid-done{% elif booking.status == 'no_show' %} grid-absent{% endif %}">
+                <div class="grid-booking{% if booking.kind == 'trial' %} grid-trial{% elif booking.kind == 'sheet' %} grid-sheet{% endif %}{% if booking.status == 'completed' %} grid-done{% elif booking.status == 'no_show' %} grid-absent{% endif %}">
                     {% if booking.status == 'completed' %}✓ {% elif booking.status == 'no_show' %}未到 {% endif %}{{ booking.label }}
-                    {% if booking.status != 'completed' and (can_cancel_all or (my_coach_id and col.coach_id == my_coach_id)) %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
+                    {% if booking.status != 'completed' and (can_cancel_all or (booking.kind != 'sheet' and my_coach_id and col.coach_id == my_coach_id)) %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% elif booking.kind == 'sheet' %}removeSheetClass{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
                 </div>
                 {% endfor %}
                 {% if col.cells[h]|length == 0 %}
@@ -118,9 +118,9 @@
             {% for col in venue_columns %}
             <td class="grid-cell" id="vcell-{{ col.slot_number }}-{{ h|hh }}">
                 {% for booking in col.cells[h] %}
-                <div class="grid-booking">
+                <div class="grid-booking{% if booking.kind == 'sheet' %} grid-sheet{% endif %}">
                     {{ booking.label }}
-                    {% if can_cancel_all %}<span class="grid-cancel" onclick="cancelVenueBooking({{ booking.booking_id }})">×</span>{% endif %}
+                    {% if can_cancel_all %}<span class="grid-cancel" onclick="{% if booking.kind == 'sheet' %}removeSheetClass{% else %}cancelVenueBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
                 </div>
                 {% endfor %}
                 {% if col.cells[h]|length == 0 %}
@@ -130,9 +130,9 @@
             {% endfor %}
             <td class="grid-cell" id="pcell-{{ h|hh }}">
                 {% for booking in pilates_cells[h] %}
-                <div class="grid-booking{% if booking.kind == 'trial' %} grid-trial{% endif %}{% if booking.status == 'completed' %} grid-done{% elif booking.status == 'no_show' %} grid-absent{% endif %}">
+                <div class="grid-booking{% if booking.kind == 'trial' %} grid-trial{% elif booking.kind == 'sheet' %} grid-sheet{% endif %}{% if booking.status == 'completed' %} grid-done{% elif booking.status == 'no_show' %} grid-absent{% endif %}">
                     {% if booking.status == 'completed' %}✓ {% elif booking.status == 'no_show' %}未到 {% endif %}{{ booking.label }}
-                    {% if booking.status != 'completed' and (can_cancel_all or (my_coach_id and booking.coach_id == my_coach_id)) %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
+                    {% if booking.status != 'completed' and (can_cancel_all or (booking.kind != 'sheet' and my_coach_id and booking.coach_id == my_coach_id)) %}<span class="grid-cancel" onclick="{% if booking.kind == 'trial' %}cancelTrial{% elif booking.kind == 'sheet' %}removeSheetClass{% else %}cancelBooking{% endif %}({{ booking.booking_id }})">×</span>{% endif %}
                 </div>
                 {% endfor %}
                 <button class="grid-add-btn" onclick="showPilatesAddForm('{{ h|hh }}:00:00', this)">＋</button>
@@ -182,6 +182,9 @@
     td.grid-cell { position: relative; background: var(--soft) !important; border: 1.5px solid var(--rule) !important; border-radius: 12px; padding: 4px; width: 84px; height: 46px; vertical-align: top; }
     td.grid-cell:hover { background: var(--accent-soft) !important; }
     .grid-booking.grid-done { background: var(--ok); }
+    .grid-booking.grid-sheet { background: #fff; color: var(--ink); }
+    .grid-booking.grid-sheet .grid-cancel { color: var(--muted); }
+    .grid-booking.grid-sheet .grid-cancel:hover { color: #fff; }
     .grid-booking.grid-absent { background: #8a8884; text-decoration: line-through; }
     .grid-booking { background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; padding: 3px 9px; margin-bottom: 3px; border: 2px solid var(--ink); border-radius: 14px; display: flex; justify-content: space-between; align-items: center; gap: 4px; line-height: 1.35; word-break: break-all; }
     .grid-cancel { cursor: pointer; color: #fff; font-weight: 800; padding: 0 4px; border-radius: 999px; }
@@ -347,6 +350,12 @@
             payment_method: document.getElementById("trial-pay").value,
             fee: Number(document.getElementById("trial-fee").value || 0),
         }) || "";
+    }
+    // 從館方班表匯入的課：只是紀錄，移除不影響堂數
+    async function removeSheetClass(id) {
+        if (!confirm("這堂課是從館方班表匯入的紀錄，要從課表上移除嗎？（不影響堂數）")) return;
+        const res = await fetch(`/admin/schedule-classes/${id}/remove`, { method: "POST" });
+        if (res.ok) location.reload(); else alert("移除失敗，請重新整理再試一次");
     }
     async function cancelTrial(id) {
         if (!confirm("確定取消這堂體驗課？體驗費營收會一起刪除。")) return;
