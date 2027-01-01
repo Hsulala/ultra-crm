@@ -133,24 +133,23 @@ test('每週重複約皮拉提斯：名額滿的那週回報', async () => {
   } finally { setClock(null); }
 });
 
-test('約課只列有空的時段：有班、沒被占用、皮拉提斯名額夠；整月沒發布就不限制', async () => {
+test('約課只列有空的時段：沒被占用、皮拉提斯名額夠；有沒有排班、發布班表都不影響', async () => {
   const { sql, liff } = setup();
   setClock(() => NOON);
   try {
     const slots = async (q) => (await liff('line-nick', `/api/liff/bookings/available-slots?${q}`)).data;
-    // 11 月還沒有任何發布的班表 → 不限制班別，只扣掉被占用的
     let r = await slots('date=2026-11-10');
-    assert.equal(r.restricted, false);
     assert.equal(r.slots.length, 16);
 
     sql.exec("INSERT INTO schedules (work_date, shift, coach_id, status) VALUES ('2026-11-10', 'morning', 1, 'published'), ('2026-11-10', 'evening', 2, 'published'), ('2026-11-11', 'afternoon', 1, 'draft')");
     sql.exec("INSERT INTO bookings (coach_id, contract_id, slot_date, slot_start_time, area) VALUES (1, 1, '2026-11-10', '10:00:00', 'strength')");
     sql.exec("INSERT INTO trial_bookings (coach_id, area, slot_date, slot_start_time, customer_name, fee) VALUES (1, 'strength', '2026-11-10', '11:00:00', '體驗者', 500)");
     r = await slots('date=2026-11-10');
-    assert.equal(r.restricted, true);
-    assert.deepEqual(r.shifts, ['morning']);
-    assert.deepEqual(r.slots, ['07:00', '08:00', '09:00', '12:00']); // 10、11 點被占；13 點起不是他的班
-    assert.deepEqual((await slots('date=2026-11-11')).slots, []); // 草稿不算有班
+    const all = Array.from({ length: 16 }, (_, i) => `${String(7 + i).padStart(2, '0')}:00`);
+    assert.deepEqual(r.slots, all.filter((t) => t !== '10:00' && t !== '11:00')); // 只少掉被占的 10、11 點，班別以外的時段照樣列
+    assert.deepEqual((await slots('date=2026-11-11')).slots, all); // 班表是草稿
+    assert.deepEqual((await slots('date=2026-11-12')).slots, all); // 整月已發布，但這天沒有他的班
+    assert.equal((await liff('line-nick', '/api/liff/bookings', { method: 'POST', json: { coach_id: 1, contract_id: 1, slot_date: '2026-11-12', slot_start_time: '20:00:00', area: 'strength', allow_over: true } })).status, 200);
     assert.deepEqual((await slots('date=2026-10-20')).slots, []); // 過去的日期
 
     // 皮拉提斯：12:00 已經 4 個名額（兩個 1對2）→ 不列
@@ -159,7 +158,7 @@ test('約課只列有空的時段：有班、沒被占用、皮拉提斯名額�
     sql.exec('INSERT INTO contract_members (contract_id, member_id) VALUES (3, 3), (3, 4)');
     sql.exec("INSERT INTO bookings (venue_coach_id, contract_id, slot_date, slot_start_time, area) VALUES (1, 2, '2026-11-10', '12:00:00', 'pilates')");
     sql.exec("INSERT INTO bookings (coach_id, contract_id, slot_date, slot_start_time, area) VALUES (2, 3, '2026-11-10', '12:00:00', 'pilates')");
-    assert.deepEqual((await slots('date=2026-11-10&area=pilates')).slots, ['07:00', '08:00', '09:00']);
+    assert.deepEqual((await slots('date=2026-11-10&area=pilates')).slots, all.filter((t) => !['10:00', '11:00', '12:00'].includes(t)));
     assert.ok((await slots('date=2026-11-10&area=strength')).slots.includes('12:00'));
 
     assert.equal((await liff('line-3', '/api/liff/bookings/available-slots?date=2026-11-10')).status, 403);

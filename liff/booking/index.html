@@ -133,7 +133,7 @@
             <label>日期</label>
             <div class="chips" id="chips">${chips}</div>
             <input type="date" id="date" value="${date}" min="${t}">
-            <label>時段　<span class="hint" style="display:inline;margin:0">只列出你有班、而且還沒被約走的時段</span></label>
+            <label>時段　<span class="hint" style="display:inline;margin:0">只列出還沒被約走的時段</span></label>
             <div id="slots" class="slots"></div>
             ${moving ? "" : `<label for="repeat">重複</label><select id="repeat">${repeatOpts}</select><div id="repeatHint"></div>`}
             <button class="primary" id="submit">${moving ? "確認改期" : "送出預約"}</button>`;
@@ -170,7 +170,7 @@
             const slots = moving && moving.slot_date === date ? r.slots.filter((s) => s !== moving.slot_start_time.slice(0, 5)) : r.slots;
             box.innerHTML = slots.length
                 ? slots.map((s) => `<button class="slot ${s === time ? "on" : ""}" data-t="${s}">${s}</button>`).join("")
-                : `<div class="hint" style="grid-column:1/-1">${r.restricted && !r.shifts.length ? "這天沒有你的班" : "這天沒有空的時段"}</div>`;
+                : `<div class="hint" style="grid-column:1/-1">這天沒有空的時段</div>`;
             box.querySelectorAll(".slot").forEach((b) => b.addEventListener("click", () => {
                 time = b.dataset.t;
                 box.querySelectorAll(".slot").forEach((x) => x.classList.toggle("on", x === b));
