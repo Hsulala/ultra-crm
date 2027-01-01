@@ -21,6 +21,7 @@ import * as cash from '../services/cash.js';
 import { canAccessMember } from '../services/inbody.js';
 import { runImport } from '../services/legacy.js';
 import { applyPlan, snapshot } from '../services/legacySync.js';
+import { addWeeklyClass, importWeekly, removeWeeklyClass, weeklyClasses } from '../services/weeklyClasses.js';
 import { dismissProfile, linkAllSuggested, linkProfileToMember, pendingWithSuggestions } from '../services/profiles.js';
 import { LEAVE_REASONS, createLeave, currentLeaves, daysBetween, deleteLeave, endLeave } from '../services/leaves.js';
 import { KIND_LABELS, memberProfile, renewalWatch } from '../services/memberProfile.js';
@@ -475,6 +476,8 @@ admin.post('/members/:id/delete', async (c) => {
       OR EXISTS (SELECT 1 FROM bookings WHERE coach_id = ?1 OR created_by_id = ?1)
       OR EXISTS (SELECT 1 FROM revenue_details WHERE coach_id = ?1 OR customer_name = ?2)
       OR EXISTS (SELECT 1 FROM schedules WHERE coach_id = ?1)
+      OR EXISTS (SELECT 1 FROM coach_shift_patterns WHERE coach_id = ?1)
+      OR EXISTS (SELECT 1 FROM weekly_classes WHERE coach_id = ?1)
       OR EXISTS (SELECT 1 FROM checkins WHERE member_id = ?1)
       OR EXISTS (SELECT 1 FROM inbody_records WHERE member_id = ?1)
       OR EXISTS (SELECT 1 FROM admin_users WHERE linked_member_id = ?1) AS used`, m.id, m.name);
@@ -671,11 +674,27 @@ admin.get('/schedule/page', async (c) => {
     }
   }
   return render(c, 'admin/schedule.html', {
-    availability_json: pyDumps(availByDay),
+    availability_json: pyDumps(availByDay), weekly: await weeklyClasses(db), can_edit_weekly: ['manager', 'super_admin'].includes(user.role),
     current_user: user, active: 'schedule', today, year, month, weeks, coaches,
     prev_year: month === 1 ? year - 1 : year, prev_month: month === 1 ? 12 : month - 1, next_year: month === 12 ? year + 1 : year, next_month: month === 12 ? 1 : month + 1,
     schedule_by_day_json: pyDumps(byDay), coaches_json: pyDumps(coaches.map((x) => ({ id: x.id, name: x.name }))), staff_json: pyDumps(staff.map((a) => ({ id: a.id, name: a.username }))),
   });
+});
+// 平常的課（每週固定時段）
+admin.post('/weekly-classes', async (c) => {
+  await requireRole(c, 'manager');
+  await addWeeklyClass(c.get('db'), parseBody(await readJson(c), { coach_id: 'int', weekday: 'int', start_time: 'str', students: 'str', course_type: 'str?' }));
+  return c.json({ status: 'success' });
+});
+admin.post('/weekly-classes/import', async (c) => {
+  await requireRole(c, 'super_admin');
+  const body = await readJson(c);
+  return c.json(await importWeekly(c.get('db'), body ?? {}, body?.commit === true));
+});
+admin.post('/weekly-classes/:id/remove', async (c) => {
+  await requireRole(c, 'manager');
+  await removeWeeklyClass(c.get('db'), pathId(c, 'id'));
+  return c.json({ status: 'success' });
 });
 // 每天印紙本用：當日各教練班別＋每一堂課（時間、學生、課程、簽到狀態）
 const AREA_LABELS = { strength: '重訓', pilates: '皮拉提斯' };
