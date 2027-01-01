@@ -321,7 +321,7 @@ export async function buildDayGrid(db, date) {
   // 館方班表匯入的課（只供查看）。同一位教練／同一個檔期那個時段已經有系統的預約，就只顯示系統的
   const sheetHour = (s) => `${pad(s.hour)}:00:00`;
   const sheetAt = (h, test) => sheetRows.filter((s) => sheetHour(s) === h && test(s)).map((s) => {
-    const students = `${s.start_time.endsWith(':00') ? '' : `${s.start_time} `}${s.students}`;
+    const students = `${s.start_time === `${pad(s.hour)}:00` ? '' : `${s.start_time} `}${s.students}`;
     return { booking_id: s.id, kind: 'sheet', students, name: s.coach_name };
   });
   const coachBusy = (coachId, h) => bookings.some((b) => b.coach_id === coachId && b.slot_start_time === h) || trials.some((t) => t.coach_id === coachId && t.slot_start_time === h);
