@@ -40,6 +40,8 @@ test('排班頁：店長可以編輯，教練只能看', async () => {
   const coach = await (await login('kai'))('/admin/schedule/page');
   assert.match(boss, /發布本月班表<\/button>/);
   assert.match(boss, /CAN_EDIT = true/);
+  assert.match(boss, /class="cal-table"/);
+  assert.match(boss, /id="day-peek"/);
   assert.doesNotMatch(coach, /發布本月班表<\/button>/);
   assert.match(coach, /CAN_EDIT = false/);
 });
