@@ -107,10 +107,11 @@ export async function expireStaleCodes(db) {
 // ---------- 排班 ----------
 export class ScheduleError extends HttpError { constructor(msg, status = 400) { super(status, msg); } }
 
-export async function assignShift(db, { work_date: workDate, shift, coach_id: coachId, admin_user_id: adminUserId }) {
-  if ((coachId == null) === (adminUserId == null)) throw new ScheduleError('coach_id 跟 admin_user_id 必須恰好指定一個');
+export async function assignShift(db, { work_date: workDate, shift, coach_id: coachId, admin_user_id: adminUserId, staff_name: staffName }) {
+  const name = String(staffName ?? '').trim().slice(0, 40) || null; // 沒有後台帳號的人員直接寫名字
+  if ([coachId, adminUserId, name].filter((x) => x != null).length !== 1) throw new ScheduleError('教練、帳號、人員姓名必須恰好指定一個');
   try {
-    return await db.first("INSERT INTO schedules (work_date, shift, coach_id, admin_user_id, status) VALUES (?, ?, ?, ?, 'draft') RETURNING *", workDate, shift, coachId, adminUserId);
+    return await db.first("INSERT INTO schedules (work_date, shift, coach_id, admin_user_id, staff_name, status) VALUES (?, ?, ?, ?, ?, 'draft') RETURNING *", workDate, shift, coachId ?? null, adminUserId ?? null, name);
   } catch (error) {
     if (/CHECK constraint failed/.test(error.message)) throw new ScheduleError('班次不正確');
     if (/FOREIGN KEY constraint failed/.test(error.message)) throw new ScheduleError('找不到這位人員');
@@ -148,7 +149,7 @@ export async function submitUnavailability(db, { coachId, targetMonth, entries }
   return entries.length;
 }
 
-export const scheduleOut = (s) => ({ id: s.id, work_date: s.work_date, shift: s.shift, coach_id: s.coach_id, admin_user_id: s.admin_user_id, status: s.status });
+export const scheduleOut = (s) => ({ id: s.id, work_date: s.work_date, shift: s.shift, coach_id: s.coach_id, admin_user_id: s.admin_user_id, staff_name: s.staff_name ?? null, status: s.status });
 
 // ---------- 品項目錄 ----------
 export class ItemError extends HttpError { constructor(msg, status = 400) { super(status, msg); } }
